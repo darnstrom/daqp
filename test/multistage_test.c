@@ -51,7 +51,7 @@ static double* rmat(int r, int c, double s){
 // after it has changed)
 static DAQPMultistage* packed;
 // Given memory (ext_mem): sized from the dimensions, with the settings and core arrays of the caller
-static int ext_mem = 0;
+static int ext_mem = 0, ext_no_prox = 0;
 static void *ext_block = NULL;
 static double *ext_d = NULL;
 static int *ext_i = NULL;
@@ -74,6 +74,7 @@ static int test_setup(DAQPMultistage* o, DAQPWorkspace* w){
     w->rho_ls = d; d += m; w->rho_us = d; d += m; w->w_ls = d; d += m; w->w_us = d;
     for(int i = 0; i < m; i++) w->rho_ls[i] = w->rho_us[i] = DAQP_DEFAULT_RHO_SOFT;
     daqp_default_settings(&ext_settings);
+    if(ext_no_prox) ext_settings.eps_prox = 0;
     w->settings = &ext_settings;
     return setup_daqp_multistage_mem(o, w, ext_block, size);
 }
@@ -1042,6 +1043,7 @@ static void seed_of(const DAQPMultistage* o, DAQPMultistage* sd, double* zq, dou
 
 static double kkt_seed(Gen* g, DAQPMultistage* sd, const double* dz, const double* dl, const double* dp);
 static int sens_unavailable = 0, sens_nonunique = 0;
+static int point_compared = 0;
 static int sens_compared = 0, sens_skipped = 0, smooth_compared = 0, smooth_degenerate = 0, smooth_unavailable = 0;
 
 // Whether a constraint is (nearly) weakly active, where smoothed and exact derivatives differ
@@ -1259,9 +1261,54 @@ static int check_sensitivity(Gen* g, DAQPWorkspace* w, const double* z, const in
         for(int s = 0; s < 2; s++){ free(zs[s]); free(ls[s]); free(ps[s]); }
     }
     if(ok && !dup) ok = check_smooth(g, w, &sd, &sa, k); // (dup: inconsistent seeds of duplicate equalities)
+    // The solution given instead of solved (daqp_multistage_sensitivity_point): the same derivative unless degenerate
+    if(ok && !dup && !degenerate(g, w, z, lam0)){
+        int *sense0 = malloc(m*sizeof(int)); double *dz2 = malloc(nz*sizeof(double));
+        memcpy(sense0, w->sense, m*sizeof(int));
+        if(!daqp_multistage_sensitivity_point(w, z, lam0) || !daqp_multistage_sensitivity(w, 0, &sd, dz2, NULL, NULL)){
+            ok = 0; printf("test %d: sensitivity at a given point unavailable\n", k);
+        }
+        else{
+            double e = 0, nrm = 0;
+            for(int i = 0; i < nz; i++){ e = fmax(e, fabs(dz2[i]-dz[i])); nrm = fmax(nrm, fabs(dz[i])); }
+            point_compared++;
+            if(e > 1e-6*(1+nrm)){ ok = 0; printf("test %d: sensitivity at a given point: error %.2e (norm %.2e)\n", k, e, nrm); }
+        }
+        memcpy(w->sense, sense0, m*sizeof(int)); // (the working set of the solve, for the following tests)
+        free(sense0); free(dz2);
+    }
 done:
     free(zq); free(bb); free(lo); free(hi); free(sq); free(sb); free(sdb); free(xq); free(xb); free(xdb);
     free(dz); free(dl); free(dp); free(az); free(al); free(ap); free(lam0); free(pi0); free(lam1); free(pi1); free(ptr);
+    return ok;
+}
+
+// A nonconvex problem set up in given memory: the workspace is kept (DAQP_EXIT_NONCONVEX), a solve reports it, and
+// daqp_multistage_sensitivity_point can be used
+static int test_nonconvex_setup(void){
+    Gen g; int ok = 1;
+    generate(&g, 6, 3, 2, 0, 0);
+    for(int t = 0; t <= g.prob.N; t++) for(int i = 0; i < g.prob.nx[t]; i++) g.prob.Q[t][i*g.prob.nx[t]+i] -= 100;
+    g.prob.sensitivities = 1;
+    DAQPWorkspace w; w.settings = NULL;
+    ext_mem = 1; ext_no_prox = 1;
+    const int es = test_setup(&g.prob, &w);
+    ext_no_prox = 0;
+    double *z = calloc(g.nz, sizeof(double)), *lam = calloc(g.m+1, sizeof(double)), *dz = malloc(g.nz*sizeof(double));
+    if(es != DAQP_EXIT_NONCONVEX){ ok = 0; printf("nonconvex setup: %d\n", es); }
+    else{
+        DAQPResult res; res.x = z; res.lam = lam;
+        daqp_multistage_solve(&res, &w);
+        if(res.exitflag != DAQP_EXIT_NONCONVEX){ ok = 0; printf("nonconvex setup: solve %d\n", res.exitflag); }
+        memset(z, 0, g.nz*sizeof(double));
+        DAQPMultistage sd; memset(&sd, 0, sizeof(sd));
+        if(!daqp_multistage_sensitivity_point(&w, z, lam) || daqp_multistage_duals(&w, lam, NULL) != 0){ ok = 0; printf("nonconvex setup: point\n"); }
+        daqp_multistage_sensitivity(&w, 0, &sd, dz, NULL, NULL); // (indefinite without active constraints: may break down)
+        free_daqp_multistage(&w);
+    }
+    ext_release(); ext_mem = 0;
+    daqp_multistage_pack_free(&g.prob);
+    free(z); free(lam); free(dz);
     return ok;
 }
 
@@ -1583,6 +1630,7 @@ int main(int argc, char** argv){
     const int bnb_ok = test_bnb_candidate();
     const int bnbobj_ok = test_bnb_objective();
     const int zero_ok = test_zero_inputs();
+    const int ncv_ok = test_nonconvex_setup();
     printf("%d/%d passed (%d with optimal solutions compared)\n", ntests-fails, ntests, compared);
     if(infeas > 0)
         printf("not compared: %d solves with soft constraints and infeasible hard constraints"
@@ -1596,6 +1644,7 @@ int main(int argc, char** argv){
     printf("Sensitivities: %d compared with finite differences (%d with other multipliers of dependent constraints), %d skipped (active set changed), %d unavailable\n",
             sens_compared, sens_nonunique, sens_skipped, sens_unavailable);
     if(sens_unavailable > (sens_compared + sens_skipped)/50){ printf("too many unavailable sensitivities\n"); fails++; }
+    printf("Sensitivities at a given point: %d compared\n", point_compared);
     printf("Smoothed sensitivities: %d compared with the exact ones, %d degenerate, %d unavailable (weighted factorization)\n", smooth_compared, smooth_degenerate, smooth_unavailable);
-    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !bnbobj_ok || !zero_ok;
+    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !bnbobj_ok || !zero_ok || !ncv_ok;
 }

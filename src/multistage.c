@@ -107,6 +107,8 @@ typedef struct{
     c_float *pic, *lamv; // Costates and multipliers of the latest solve
     int pi_valid, lam_valid;
     int sens_valid; // The latest solve found a solution that daqp_multistage_sensitivity can differentiate
+    int sens_point; // That solution was given (daqp_multistage_sensitivity_point)
+    int fact_ok; // The latest factorization succeeded
     // Sensitivities: side weights, hard constraints (1/2: refined upper/lower, 3/4: fixed inputs), tau of ss (-1 none)
     c_float *swl, *swu, *snu, *sgw, stau;
     char *seq;
@@ -1933,6 +1935,7 @@ static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem
         char *data = M.base + M.n;
         multistage_memory(ow, &M);
         memset(data, 0, (char*)ow->rows - data);
+        for(i = 0; i < m; i++) ow->scale[i] = 1; // (until the first normalization)
     }
     for(t = 0; t <= ow->N; t++){
         Stage *S = ow->st+t;
@@ -1995,8 +1998,9 @@ static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem
     ow->neq_now = -1;
     ow->norm_stale = 1; // First factorization
     i = k < 0 ? k : daqp_multistage_update(work, DAQP_MULTISTAGE_UPDATE_MATRICES);
-    // As setup_daqp: freed on failure (but not settings given by the caller)
-    if(i < 0){
+    // As setup_daqp: freed on failure (but not settings given by the caller). With given memory, a factorization that
+    // failed keeps the workspace (for daqp_multistage_sensitivity_point, or an update with other data)
+    if(i < 0 && !(i == DAQP_EXIT_NONCONVEX && !own)){
         if(!own_settings) work->settings = NULL;
         free_daqp_multistage(work);
     }
@@ -2012,7 +2016,7 @@ int setup_daqp_multistage_mem(DAQPMultistage *user, DAQPWorkspace *work, void *m
 int daqp_multistage_update(DAQPWorkspace *work, const int mask){
     DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
     int refactor = mask & DAQP_MULTISTAGE_UPDATE_MATRICES, reset, ws_switch, flag;
-    ow->pi_valid = ow->lam_valid = ow->sens_valid = 0; // Of the previous problem
+    ow->pi_valid = ow->lam_valid = ow->sens_valid = ow->sens_point = 0; // Of the previous problem
     ow->bw_from = -1;
     multistage_bind(ow);
     multistage_fetch_bounds(ow);
@@ -2042,7 +2046,7 @@ int daqp_multistage_update(DAQPWorkspace *work, const int mask){
         ws_switch = 1;
     }
     if(refactor){
-        if(multistage_factorize(ow) < 0) return DAQP_EXIT_NONCONVEX;
+        if(!(ow->fact_ok = multistage_factorize(ow) >= 0)) return DAQP_EXIT_NONCONVEX;
         multistage_cache_clear(ow); // All rows of M change
     }
     if(refactor || reset || ws_switch) reset_daqp_workspace(work);
@@ -2358,6 +2362,11 @@ void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work){
     ow->stau = -1; // (the factorization of the sensitivities is of the latest solve)
     const int infeasible = ow->infeasible || multistage_x0_infeasible(ow);
     int i;
+    if(!ow->fact_ok){ // (kept after a failed factorization at a setup with given memory)
+        res->exitflag = DAQP_EXIT_NONCONVEX; res->iter = res->nodes = 0; res->soft_slack = 0;
+        ow->sens_valid = ow->sens_point = 0;
+        return;
+    }
 #ifdef PROFILING
     DAQPtimer timer;
     tic(&timer);
@@ -2376,6 +2385,7 @@ void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work){
     res->fval = multistage_solution(ow, res->x);
     multistage_multipliers(ow, res->exitflag, infeasible);
     ow->sens_valid = res->exitflag > 0 && !infeasible && work->bnb == NULL && ow->eps == 0;
+    ow->sens_point = 0;
     // (not after an iteration or time limit: that working set is still a valid warm start)
     ow->ws_cold = res->exitflag == DAQP_EXIT_INFEASIBLE && !infeasible && work->bnb == NULL;
     if(res->lam != NULL) memcpy(res->lam, ow->lamv, work->m*sizeof(c_float));
@@ -2620,7 +2630,7 @@ int daqp_multistage_sensitivity(DAQPWorkspace *work, const c_float tau, const DA
     for(t = 0; t < ow->N; t++) if(ow->st[t].nc > 0) return 0;
     if(ow->stau != ts){
         // The weights at the solution (in dz) with its complete multipliers, and the weighted factorization
-        multistage_solution(ow, NULL);
+        if(!ow->sens_point) multistage_solution(ow, NULL);
         if(!ow->lam_done) multistage_duals(ow, 1);
         ow->stau = ts;
         if(multistage_sens_factor(ow, ts) < 0){ ow->stau = -1; return 0; }
@@ -2669,6 +2679,42 @@ int daqp_multistage_sensitivity(DAQPWorkspace *work, const c_float tau, const DA
             else *dpi++ = l;
         }
     }
+    return 1;
+}
+int daqp_multistage_sensitivity_point(DAQPWorkspace *work, const c_float *x, const c_float *lam){
+    DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
+    int t, i, j;
+    if(!ow->sens || work->bnb != NULL) return 0;
+    if(ow->x0free) memcpy(ow->st[0].dz.pa, x, ow->st[0].nu*sizeof(c_float)); // (a free x_0: the input of stage 0)
+    for(t = ow->x0free; t <= ow->N; t++, x += ow->st[t-1].nx + ow->st[t-1].nu){ // (as multistage_unpack_x)
+        memcpy(ow->st[t].dz.pa + ow->st[t].nu, x, ow->st[t].nx*sizeof(c_float));
+        memcpy(ow->st[t].dz.pa, x + ow->st[t].nx, ow->st[t].nu*sizeof(c_float));
+    }
+    memcpy(ow->lamv, lam, ow->m*sizeof(c_float));
+    // The working set: the constraints with a nonzero multiplier at their bound (soft ones also beyond it)
+    for(t = 0; t <= ow->N; t++){
+        Stage *S = ow->st+t;
+        for(i = 0; i < S->nb + S->ng; i++){
+            const int id = S->c0+i, bnd = i < S->nb, sgn = lam[id] > 0 ? 1 : -1;
+            c_float v = 0, irho, w;
+            if(work->sense[id] & DAQP_IMMUTABLE) continue;
+            work->sense[id] &= ~(DAQP_ACTIVE | DAQP_LOWER | DAQP_SLACK_FIXED);
+            const c_float b = bnd ? (sgn > 0 ? S->ub[i] : S->lb[i]) : (sgn > 0 ? S->ug[i-S->nb] : S->lg[i-S->nb]);
+            if(lam[id] == 0 || fabs(b) >= DAQP_INF) continue;
+            if(bnd) v = S->dz.pa[S->idxb[i]];
+            else for(j = 0; j < S->nu + S->nx; j++) v += BLASFEO_DMATEL(S->DCt, j, i-S->nb)*S->dz.pa[j];
+            const c_float viol = sgn*(v - b), tol = work->settings->primal_tol*(1 + fabs(b));
+            if(viol < -tol || (viol > tol && !(work->sense[id] & DAQP_SOFT))) continue;
+            work->sense[id] |= DAQP_ACTIVE | (sgn < 0 ? DAQP_LOWER : 0);
+            if(work->sense[id] & DAQP_SOFT){
+                multistage_soft(work, id, sgn, &irho, &w);
+                if(sgn*lam[id] <= w*(1 + 1e-9)) work->sense[id] |= DAQP_SLACK_FIXED;
+            }
+        }
+    }
+    ow->lam_done = 1; ow->dz_valid = 0;
+    ow->lam_valid = ow->pi_valid = 0; // (no duals of a solve: daqp_multistage_duals returns 0)
+    ow->sens_valid = ow->sens_point = 1; ow->stau = -1;
     return 1;
 }
 #undef SS
