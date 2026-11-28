@@ -56,7 +56,6 @@ void daqp_refine_active(DAQPWorkspace *work);
 void daqp_refine_primal(DAQPWorkspace *work);
 void daqp_solve_working_set(DAQPWorkspace *work);
 void daqp_sub_working_set_rows(DAQPWorkspace *work, const c_float* dlam, c_float* y);
-void daqp_working_set_sensitivity(DAQPWorkspace *work, c_float *y);
 // Row id of M (a simple bound: of Rinv) times v
 c_float daqp_row_dot(DAQPWorkspace *work, const int id, const c_float* v);
 void daqp_refine_pivot(DAQPWorkspace *work, const int add_ind, const int L_start);

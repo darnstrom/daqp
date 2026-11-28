@@ -2492,9 +2492,8 @@ static int multistage_sens_factor(DAQPMultistageWork *ow, const c_float tau){
                 else{ ow->seq[id] = lower ? 2 : 1; ow->sneq++; wv[id] = DAQP_MULTISTAGE_SENS_RHO*hmax/a2; }
             }
         }
-        // RSQ + the weighted constraints (bounds on the diagonal, general constraints by DCt diag(w) DCt')
+        // RSQ + the weighted constraints (general constraints by DCt diag(w) DCt', bounds on the diagonal below)
         blasfeo_dgecp(n, n, S->RSQ, 0, 0, &ow->sH, 0, 0);
-        for(i = 0; i < S->nb; i++) BLASFEO_DMATEL(&ow->sH, S->idxb[i], S->idxb[i]) += ow->swu[S->c0+i] + ow->swl[S->c0+i];
         if(S->ng > 0){
             blasfeo_dgecp(n, S->ng, S->DCt, 0, 0, &ow->sDw, 0, 0);
             for(k = 0; k < S->ng; k++)
@@ -2506,13 +2505,12 @@ static int multistage_sens_factor(DAQPMultistageWork *ow, const c_float tau){
             blasfeo_dgemm_nt(n, S[1].nx, S[1].nx, 1.0, S->BAbt, 0, 0, &SS(S+1)->D, S[1].nu, S[1].nu, 0.0, &ow->sT, 0, 0, &ow->sT, 0, 0);
             blasfeo_dsyrk_ln(n, S[1].nx, 1.0, &ow->sT, 0, 0, S->BAbt, 0, 0, 1.0, &ow->sH, 0, 0, &ow->sH, 0, 0);
         }
-        for(i = 0; i < S->nb; i++){ // Hard input bounds: fixed by a dominating weight (no refinement)
+        for(i = 0; i < S->nb; i++){ // Bounds; hard input bounds fixed by a dominating weight (no refinement)
             const int id = S->c0+i, j = S->idxb[i];
-            if(ow->seq[id] < 3) continue;
-            c_float d = fabs(BLASFEO_DMATEL(&ow->sH, j, j));
-            if(d < hmax) d = hmax;
-            if(ow->seq[id] == 3) ow->swu[id] = DAQP_MULTISTAGE_SENS_FIX*d; else ow->swl[id] = DAQP_MULTISTAGE_SENS_FIX*d;
-            BLASFEO_DMATEL(&ow->sH, j, j) += DAQP_MULTISTAGE_SENS_FIX*d;
+            const c_float d = fabs(BLASFEO_DMATEL(&ow->sH, j, j)) > hmax ? fabs(BLASFEO_DMATEL(&ow->sH, j, j)) : hmax;
+            if(ow->seq[id] == 3) ow->swu[id] = DAQP_MULTISTAGE_SENS_FIX*d;
+            if(ow->seq[id] == 4) ow->swl[id] = DAQP_MULTISTAGE_SENS_FIX*d;
+            BLASFEO_DMATEL(&ow->sH, j, j) += ow->swu[id] + ow->swl[id];
         }
         if(nu > 0){
             blasfeo_dpotrf_l_mn(n, nu, &ow->sH, 0, 0, &SS(S)->D, 0, 0);

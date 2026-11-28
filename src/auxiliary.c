@@ -689,15 +689,6 @@ void daqp_solve_working_set(DAQPWorkspace *work){
     daqp_solve_Lt(work->L, work->xldl, na);
 }
 
-// lam_W = (L D L')\(-d_W) in xldl (-d_W given there) and y = -M_W'*lam_W
-void daqp_working_set_sensitivity(DAQPWorkspace *work, c_float *y){
-    int j;
-    daqp_solve_working_set(work);
-    for(j = 0; j < work->n; j++) y[j] = 0;
-    daqp_sub_working_set_rows(work,work->xldl,y);
-    work->reuse_ind = 0; // xldl and zldl were used as scratch
-}
-
 // y <-- y - M_W'*dlam for the working set W
 void daqp_sub_working_set_rows(DAQPWorkspace *work, const c_float* dlam, c_float* y){
     int i, j, disp, id;

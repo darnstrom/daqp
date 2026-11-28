@@ -105,8 +105,11 @@ static void daqp_sensitivity_ws(DAQPWorkspace *work, const c_float *df, const c_
         if(work->scaling != NULL) d *= work->scaling[id];
         work->xldl[i] = -(d + daqp_row_dot(work,id,dx));
     }
-    // u = -M_W'*lam_W (in zldl), dx = Rinv*(u-v)
-    daqp_working_set_sensitivity(work,work->zldl);
+    // lam_W = (L D L')\(-d_W) (in xldl), u = -M_W'*lam_W (in zldl), dx = Rinv*(u-v)
+    daqp_solve_working_set(work);
+    for(j = 0; j < n; j++) work->zldl[j] = 0;
+    daqp_sub_working_set_rows(work,work->xldl,work->zldl);
+    work->reuse_ind = 0; // (xldl and zldl used as scratch)
     for(j = 0; j < n; j++) dx[j] = work->zldl[j]-dx[j];
     daqp_apply_Rinv(work,dx);
     for(i = 0; dlam != NULL && i < work->n_active; i++){
