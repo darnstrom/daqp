@@ -1003,6 +1003,292 @@ static int test_bnb_candidate(void){
     return ok && nodes[0] < nodes[1];
 }
 
+
+/* Sensitivities (daqp_multistage_sensitivity) */
+
+// The vectors of o, flat: zq ([q_t; r_t] in the order of z), bb (b), lo and hi (bounds, in the order of the constraints)
+static void vec_io(DAQPMultistage* o, double* zq, double* bb, double* lo, double* hi, const int put){
+    int off = 0, po = 0, c = 0;
+#define VEC_IO(dst, src, n) do{ for(int i_ = 0; i_ < (n); i_++){ if(put) (dst)[i_] = (src)[i_]; else (src)[i_] = (dst)[i_]; } }while(0)
+    for(int t = 0; t <= o->N; t++){
+        const int nx = o->nx[t], nu = t < o->N ? o->nu[t] : 0, nc = o->nc != NULL && t < o->N ? o->nc[t] : 0;
+        VEC_IO(o->q[t], zq+off, nx);
+        if(nu > 0) VEC_IO(o->r[t], zq+off+nx, nu);
+        off += nx+nu;
+        if(t < o->N){ VEC_IO(o->b[t], bb+po, o->nx[t+1]); po += o->nx[t+1]; }
+        VEC_IO(o->lb[t], lo+c, o->nb[t]); VEC_IO(o->ub[t], hi+c, o->nb[t]); c += o->nb[t];
+        VEC_IO(o->lg[t], lo+c, o->ng[t]); VEC_IO(o->ug[t], hi+c, o->ng[t]); c += o->ng[t];
+        if(nc > 0){ VEC_IO(o->lc[t], lo+c, nc); VEC_IO(o->uc[t], hi+c, nc); c += nc; }
+    }
+#undef VEC_IO
+}
+
+// A seed with the layout of o whose vectors point into zq, bb and db (the same seed for both bounds)
+static void seed_of(const DAQPMultistage* o, DAQPMultistage* sd, double* zq, double* bb, double* db, double** ptr){
+    int off = 0, po = 0, c = 0;
+    const int N = o->N;
+    memset(sd, 0, sizeof(*sd));
+    sd->q = ptr; sd->r = ptr+N+1; sd->b = ptr+2*(N+1);
+    sd->lb = sd->ub = ptr+3*(N+1); sd->lg = sd->ug = ptr+4*(N+1); sd->lc = sd->uc = ptr+5*(N+1);
+    for(int t = 0; t <= N; t++){
+        const int nx = o->nx[t], nu = t < N ? o->nu[t] : 0, nc = o->nc != NULL && t < N ? o->nc[t] : 0;
+        sd->q[t] = zq+off; sd->r[t] = zq+off+nx; off += nx+nu;
+        sd->b[t] = bb+po; if(t < N) po += o->nx[t+1];
+        sd->lb[t] = db+c; c += o->nb[t];
+        sd->lg[t] = db+c; c += o->ng[t];
+        sd->lc[t] = db+c; c += nc;
+    }
+}
+
+static double kkt_seed(Gen* g, DAQPMultistage* sd, const double* dz, const double* dl, const double* dp);
+static int sens_unavailable = 0, sens_nonunique = 0;
+static int sens_compared = 0, sens_skipped = 0, smooth_compared = 0, smooth_degenerate = 0, smooth_unavailable = 0;
+
+// Whether a constraint is (nearly) weakly active, where smoothed and exact derivatives differ
+static int degenerate(Gen* g, DAQPWorkspace* w, const double* z, const double* lam){
+    double *c = malloc(g->m*sizeof(double)), *lb = malloc(g->m*sizeof(double)), *ub = malloc(g->m*sizeof(double));
+    const double gtol = 1e-3, ltol = 1e-2; // (the smoothing at tau = 1e-10 is felt within these)
+    int deg = 0;
+    constraints(&g->prob, z, c, lb, ub);
+    for(int i = 0; i < g->m && !deg; i++){
+        if(lb[i] == ub[i] || daqp_multistage_fixed_row(w, i)) continue;
+        const int soft = g->prob.sense != NULL && (g->prob.sense[i] & DAQP_SOFT);
+        for(int side = 0; side < 2; side++){
+            const double b = side ? ub[i] : lb[i], l = side ? lam[i] : -lam[i], viol = side ? c[i]-b : b-c[i];
+            if(fabs(b) >= DAQP_INF) continue;
+            const double wl = soft ? (side ? g->wu[i] : g->wl[i]) : 0;
+            if(fabs(viol) < gtol && (fabs(l) < ltol || (soft && fabs(l - wl) < ltol))) deg = 1;
+        }
+    }
+    free(c); free(lb); free(ub);
+    return deg;
+}
+
+// Stationarity residual of a derivative (dz, dlam, dpi) for the seed sd: H dz + [dq; dr] + A'dlam + (dynamics)'dpi
+static double kkt_seed(Gen* g, DAQPMultistage* sd, const double* dz, const double* dl, const double* dp){
+    DAQPMultistage* o = &g->prob;
+    double *save = malloc(g->nz*sizeof(double)), res;
+    for(int t = 0, off = 0; t <= o->N; t++){ // (q, r of the seed in place of the problem's)
+        const int nx = o->nx[t], nu = t < o->N ? o->nu[t] : 0;
+        for(int i = 0; i < nx; i++){ save[off+i] = o->q[t][i]; o->q[t][i] = sd->q[t][i]; }
+        for(int i = 0; i < nu; i++){ save[off+nx+i] = o->r[t][i]; o->r[t][i] = sd->r[t][i]; }
+        off += nx+nu;
+    }
+    res = kkt_full(g, dz, dl, dp);
+    for(int t = 0, off = 0; t <= o->N; t++){
+        const int nx = o->nx[t], nu = t < o->N ? o->nu[t] : 0;
+        for(int i = 0; i < nx; i++) o->q[t][i] = save[off+i];
+        for(int i = 0; i < nu; i++) o->r[t][i] = save[off+nx+i];
+        off += nx+nu;
+    }
+    free(save);
+    return res;
+}
+
+// Smoothed sensitivities: stationarity, the exact dz as tau -> 0, the reused factorization, and the state afterwards
+static int check_smooth(Gen* g, DAQPWorkspace* w, DAQPMultistage* sd, DAQPMultistage* sa, const int k){
+    const int nz = g->nz, m = g->m, N = g->prob.N;
+    int npi = 0, ok = 1;
+    for(int t = 0; t < N; t++) npi += g->prob.nx[t+1];
+    double *z = malloc(nz*sizeof(double)), *lam = malloc((m+1)*sizeof(double)), *lam1 = malloc((m+1)*sizeof(double));
+    double *dz = malloc(nz*sizeof(double)), *dl = malloc((m+1)*sizeof(double)), *dp = malloc((npi+1)*sizeof(double));
+    double *sz = malloc(nz*sizeof(double)), *sl = malloc((m+1)*sizeof(double)), *sp = malloc((npi+1)*sizeof(double));
+    double *sz2 = malloc(nz*sizeof(double)), *az = malloc(nz*sizeof(double)), *dz2 = malloc(nz*sizeof(double));
+    DAQPResult r; r.x = z; r.lam = lam1;
+    daqp_multistage_update(w, 0);
+    daqp_multistage_solve(&r, w);
+    const int iter0 = r.iter;
+    daqp_multistage_duals(w, lam, NULL);
+    if(daqp_multistage_sensitivity(w, 0, sd, dz, dl, dp) == 0){ ok = 0; printf("test %d: exact sensitivities unavailable\n", k); goto done; }
+    const double tau = 1e-10;
+    if(daqp_multistage_sensitivity(w, tau, sd, sz, sl, sp) == 0){ smooth_unavailable++; goto state; } // (breakdown)
+    daqp_multistage_sensitivity(w, tau, sa, az, NULL, NULL);
+    daqp_multistage_sensitivity(w, tau, sd, sz2, NULL, NULL);
+    for(int i = 0; i < nz; i++) if(sz2[i] != sz[i]){ ok = 0; printf("test %d: smoothed sensitivity changed by another seed\n", k); break; }
+    if(degenerate(g, w, z, lam)) smooth_degenerate++;
+    else{
+        // (relative to the multipliers: the weights lam^2/tau grow with them)
+        double err = 0, nrm = 0, lmax = 0;
+        for(int i = 0; i < nz; i++){ if(fabs(sz[i]-dz[i]) > err) err = fabs(sz[i]-dz[i]); if(fabs(dz[i]) > nrm) nrm = fabs(dz[i]); }
+        for(int i = 0; i < m; i++) if(fabs(lam[i]) > lmax) lmax = fabs(lam[i]);
+        smooth_compared++;
+        if(err > 1e-4*(1+nrm)*(1+lmax)){ ok = 0; printf("test %d: smoothed (tau %g) vs exact sensitivities: error %.2e (norm %.2e)\n", k, tau, err, nrm); }
+    }
+    for(int it = 0; it < 3; it++){ // Stationarity (for moderate tau: the weights ~lam^2/tau of tau -> 0 are ill-conditioned)
+        const double ta = it == 0 ? 0 : it == 1 ? 1e-2 : 1.0;
+        daqp_multistage_sensitivity(w, ta, sd, sz, sl, sp);
+        const double res = kkt_seed(g, sd, sz, sl, sp);
+        if(!(res < 1e-7)){ ok = 0; printf("test %d: stationarity of the smoothed sensitivities (tau %g): %.2e\n", k, ta, res); }
+    }
+state:
+    // The state afterwards: the multipliers, the exact sensitivities, and a warm-started solve
+    daqp_multistage_duals(w, lam1, NULL);
+    double lmx = 0; for(int i = 0; i < m; i++) if(fabs(lam[i]) > lmx) lmx = fabs(lam[i]);
+    for(int i = 0; i < m; i++) if(fabs(lam1[i]-lam[i]) > 1e-12*(1+lmx)){ ok = 0; printf("test %d: multipliers changed by smoothed sensitivities\n", k); break; }
+    daqp_multistage_sensitivity(w, 0, sd, dz2, NULL, NULL);
+    double dzn = 0; for(int i = 0; i < nz; i++) if(fabs(dz[i]) > dzn) dzn = fabs(dz[i]);
+    for(int i = 0; i < nz; i++) if(fabs(dz2[i]-dz[i]) > 1e-10*(1+dzn)){ ok = 0; printf("test %d: exact sensitivities changed by smoothed ones\n", k); break; }
+    daqp_multistage_sensitivity(w, 1e-2, sd, sz, NULL, NULL); // (D smoothed again before the solve)
+    {
+        double *z2 = malloc(nz*sizeof(double)); DAQPResult r2; r2.x = z2; r2.lam = lam1;
+        daqp_multistage_update(w, 0);
+        daqp_multistage_solve(&r2, w);
+        double d = 0; for(int i = 0; i < nz; i++) if(fabs(z2[i]-z[i]) > d) d = fabs(z2[i]-z[i]);
+        if(r2.exitflag <= 0 || d > 1e-8 || r2.iter != iter0){
+            ok = 0; printf("test %d: solve after smoothed sensitivities: exitflag %d, |dz| %.2e, iterations %d (before %d)\n", k, r2.exitflag, d, r2.iter, iter0);
+        }
+        free(z2);
+    }
+done:
+    free(z); free(lam); free(lam1); free(dz); free(dl); free(dp); free(sz); free(sl); free(sp); free(sz2); free(az); free(dz2);
+    return ok;
+}
+// (seeds from a generator of their own: the random problems are those without these checks)
+static unsigned sens_state = 1;
+static double sens_randu(void){ sens_state = 1103515245u*sens_state + 12345u; return 2.0*((sens_state >> 8) & 0xFFFFFF)/0xFFFFFF - 1.0; }
+// Derivatives against central differences, the adjoint identity, and the state afterwards. Returns 0 on a mismatch
+static int check_sensitivity(Gen* g, DAQPWorkspace* w, const double* z, const int k, const int dup){
+    DAQPMultistage* o = &g->prob;
+    const int nz = g->nz, m = g->m, N = o->N;
+    int npi = 0, ok = 1;
+    for(int t = 0; t < N; t++) npi += o->nx[t+1];
+    double *zq = malloc(nz*sizeof(double)), *bb = malloc((npi+1)*sizeof(double)), *lo = malloc(m*sizeof(double)), *hi = malloc(m*sizeof(double));
+    double *sq = malloc(nz*sizeof(double)), *sb = malloc((npi+1)*sizeof(double)), *sdb = malloc((m+1)*sizeof(double));
+    double *xq = calloc(nz, sizeof(double)), *xb = calloc(npi+1, sizeof(double)), *xdb = calloc(m+1, sizeof(double));
+    double *dz = malloc(nz*sizeof(double)), *dl = malloc((m+1)*sizeof(double)), *dp = malloc((npi+1)*sizeof(double));
+    double *az = malloc(nz*sizeof(double)), *al = malloc((m+1)*sizeof(double)), *ap = malloc((npi+1)*sizeof(double));
+    double *lam0 = malloc((m+1)*sizeof(double)), *pi0 = malloc((npi+1)*sizeof(double)), *lam1 = malloc((m+1)*sizeof(double)), *pi1 = malloc((npi+1)*sizeof(double));
+    double *zs[2], *ls[2], *ps[2];
+    double **ptr = malloc(12*(N+1)*sizeof(double*));
+    DAQPMultistage sd, sa;
+    vec_io(o, zq, bb, lo, hi, 0);
+    for(int i = 0; i < nz; i++) sq[i] = sens_randu();
+    for(int i = 0; i < npi; i++) sb[i] = sens_randu();
+    for(int i = 0; i < m; i++) sdb[i] = sens_randu();
+    for(int i = 0; i < nz; i++) xq[i] = sens_randu();
+    // (k%4 == 1: the seed has the vectors of the problem; k%4 == 3: the update refactorizes)
+    if(k%4 == 1){ memcpy(sq, zq, nz*sizeof(double)); memcpy(sb, bb, npi*sizeof(double)); }
+    const int umask = k%4 == 3 ? DAQP_MULTISTAGE_UPDATE_MATRICES : 0;
+    seed_of(o, &sd, sq, sb, sdb, ptr);
+    seed_of(o, &sa, xq, xb, xdb, ptr+6*(N+1));
+    // The state afterwards: the multipliers (even k), or the same iterations and solution after an update (odd k)
+    DAQPResult res; double *zr = malloc(nz*sizeof(double)); res.x = zr; res.lam = lam1;
+    int iter0 = 0;
+    daqp_multistage_duals(w, lam0, pi0);
+    if(k%2){ daqp_multistage_update(w, umask); daqp_multistage_solve(&res, w); iter0 = res.iter; }
+    const int e2 = daqp_multistage_sensitivity(w, 0, &sa, az, al, ap), e1 = daqp_multistage_sensitivity(w, 0, &sd, dz, dl, dp);
+    if(!o->sensitivities){ // (no memory: unavailable)
+        if(e1 || e2){ ok = 0; printf("test %d: sensitivities without their memory\n", k); }
+        free(zr); goto done;
+    }
+    // (unavailable if the refinement of nearly dependent hard constraints does not converge: counted)
+    if(e1 == 0 || e2 == 0){ sens_unavailable++; free(zr); goto done; }
+    if(k%2 == 0){
+        daqp_multistage_duals(w, lam1, pi1);
+        for(int i = 0; i < m; i++) if(fabs(lam1[i]-lam0[i]) > 1e-12*(1+fabs(lam0[i]))){ ok = 0; printf("test %d: multipliers changed by the sensitivities\n", k); break; }
+        for(int i = 0; i < npi; i++) if(fabs(pi1[i]-pi0[i]) > 1e-12*(1+fabs(pi0[i]))){ ok = 0; printf("test %d: costates changed by the sensitivities\n", k); break; }
+    }
+    daqp_multistage_update(w, k%2 ? umask : 0);
+    daqp_multistage_solve(&res, w);
+    {
+        double d = 0; for(int i = 0; i < nz; i++) if(fabs(zr[i]-z[i]) > d) d = fabs(zr[i]-z[i]);
+        if(res.exitflag <= 0 || d > 1e-8 || (k%2 && res.iter != iter0)){
+            ok = 0; printf("test %d: solve after the sensitivities: exitflag %d, |dz| %.2e, iterations %d (before %d)\n", k, res.exitflag, d, res.iter, iter0);
+        }
+    }
+    free(zr);
+    // Adjoint identity
+    {
+        double lhs = 0, rhs = 0, sc = 0;
+        for(int i = 0; i < nz; i++){ lhs += xq[i]*dz[i]; rhs += az[i]*sq[i]; sc += fabs(xq[i]*dz[i]) + fabs(az[i]*sq[i]); }
+        for(int i = 0; i < m; i++){ rhs -= al[i]*sdb[i]; sc += fabs(al[i]*sdb[i]); }
+        for(int i = 0; i < npi; i++){ rhs += ap[i]*sb[i]; sc += fabs(ap[i]*sb[i]); }
+        if(fabs(lhs-rhs) > 1e-7*(1+sc)){ ok = 0; printf("test %d: adjoint identity %.10e vs %.10e\n", k, lhs, rhs); }
+    }
+    // Central differences
+    {
+        const double h = 1e-4;
+        int same = 1;
+        for(int s = 0; s < 2; s++){
+            double *pz = malloc(nz*sizeof(double)), *pb = malloc((npi+1)*sizeof(double)), *pl = malloc(m*sizeof(double)), *ph = malloc(m*sizeof(double));
+            const double hs = s == 0 ? h : -h;
+            for(int i = 0; i < nz; i++) pz[i] = zq[i] + hs*sq[i];
+            for(int i = 0; i < npi; i++) pb[i] = bb[i] + hs*sb[i];
+            for(int i = 0; i < m; i++){
+                pl[i] = lo[i] > -DAQP_INF ? lo[i] + hs*sdb[i] : lo[i];
+                ph[i] = hi[i] < DAQP_INF ? hi[i] + hs*sdb[i] : hi[i];
+            }
+            vec_io(o, pz, pb, pl, ph, 1);
+            zs[s] = malloc(nz*sizeof(double)); ls[s] = malloc((m+1)*sizeof(double)); ps[s] = malloc((npi+1)*sizeof(double));
+            DAQPWorkspace w2; w2.settings = NULL;
+            DAQPResult r2; r2.x = zs[s]; r2.lam = ls[s];
+            const int set = setup_daqp_multistage(o, &w2) >= 0;
+            if(!set) same = 0;
+            else{
+                if(g->rl != NULL) daqp_set_soft_weights(&w2, g->rl, g->ru, g->wl, g->wu);
+                daqp_multistage_solve(&r2, &w2);
+                if(r2.exitflag <= 0) same = 0;
+                else daqp_multistage_duals(&w2, ls[s], ps[s]);
+            }
+            // (and the slacks of the active soft constraints zero or not, with linear weights)
+            for(int i = 0; same && i < m; i++)
+                if((ls[s][i] > 1e-9) != (lam0[i] > 1e-9) || (ls[s][i] < -1e-9) != (lam0[i] < -1e-9) ||
+                        ((w->sense[i] & DAQP_SOFT) && (w->sense[i] & w2.sense[i] & DAQP_ACTIVE) &&
+                         ((w->sense[i] ^ w2.sense[i]) & DAQP_SLACK_FIXED))) same = 0;
+            if(set) free_daqp_multistage(&w2);
+            free(pz); free(pb); free(pl); free(ph);
+        }
+        vec_io(o, zq, bb, lo, hi, 1);
+        if(!same) sens_skipped++;
+        else{
+            double err = 0, nrm = 0, errm = 0, nrmm = 0;
+#define FD_CMP(a, b, d, n, e, s) for(int i = 0; i < (n); i++){ const double fd_ = ((a)[i]-(b)[i])/(2*h); \
+                if(fabs(fd_-(d)[i]) > e){ e = fabs(fd_-(d)[i]); } if(fabs((d)[i]) > s){ s = fabs((d)[i]); } }
+            FD_CMP(zs[0], zs[1], dz, nz, err, nrm);
+            FD_CMP(ls[0], ls[1], dl, m, errm, nrmm);
+            FD_CMP(ps[0], ps[1], dp, npi, errm, nrmm);
+#undef FD_CMP
+            sens_compared++;
+            // (dependent constraints: the multipliers need not be unique, only stationary)
+            if(errm > 1e-5*(1+nrmm)){
+                if(kkt_seed(g, &sd, dz, dl, dp) < 1e-8) sens_nonunique++;
+                else{ err = errm; nrm = nrmm; }
+            }
+            if(err > 1e-5*(1+nrm)){ ok = 0; printf("test %d: sensitivity vs finite differences: error %.2e (norm %.2e)\n", k, err, nrm); }
+        }
+        for(int s = 0; s < 2; s++){ free(zs[s]); free(ls[s]); free(ps[s]); }
+    }
+    if(ok && !dup) ok = check_smooth(g, w, &sd, &sa, k); // (dup: inconsistent seeds of duplicate equalities)
+done:
+    free(zq); free(bb); free(lo); free(hi); free(sq); free(sb); free(sdb); free(xq); free(xb); free(xdb);
+    free(dz); free(dl); free(dp); free(az); free(al); free(ap); free(lam0); free(pi0); free(lam1); free(pi1); free(ptr);
+    return ok;
+}
+
+// Sensitivities with stages without inputs (time-varying, with and without soft constraints)
+static int test_zero_inputs(void){
+    int ok = 1;
+    for(int k = 0; k < 60; k++){
+        Gen g;
+        generate(&g, 3 + rand()%10, 1 + rand()%4, 0, 1, k%2 ? F_SOFT : 0);
+        g.prob.sensitivities = 1;
+        DAQPWorkspace work; work.settings = NULL;
+        ext_mem = 0;
+        double *z = malloc(g.nz*sizeof(double)), *lam = malloc((g.m+1)*sizeof(double));
+        DAQPResult res; res.x = z; res.lam = lam;
+        if(setup_daqp_multistage(&g.prob, &work) >= 0){
+            if(g.rl != NULL) daqp_set_soft_weights(&work, g.rl, g.ru, g.wl, g.wu);
+            ms_solve(&res, &work);
+            if(res.exitflag > 0 && (g.rl == NULL || hard_feasible(&g)) && !check_sensitivity(&g, &work, z, k, 0)){ ok = 0; printf("zero inputs %d\n", k); }
+            free_daqp_multistage(&work);
+        }
+        ext_release();
+        daqp_multistage_pack_free(&g.prob);
+        free(z); free(lam);
+    }
+    return ok;
+}
+
 int main(int argc, char** argv){
     int ntests = argc > 1 ? atoi(argv[1]) : 200, fails = 0, compared = 0;
     // Problems with soft constraints whose hard constraints are infeasible are
@@ -1044,6 +1330,7 @@ int main(int argc, char** argv){
         if(k%11 == 6) feat = F_EQ_GAIN; // (alone)
         if(k%8 == 6 && k%3 != 1 && !(feat & F_EQ_GAIN)) feat |= F_SHARED; // (equal dimensions)
         generate(&g, N, nx, nu, k%3 == 1, feat);
+        g.prob.sensitivities = k%20 != 8; // (every twentieth without the memory of the sensitivities)
         if(feat & F_SHARED){ share_matrices(&g.prob, feat); nshared++; }
         double *zd = malloc(g.nz*sizeof(double)), *zo = malloc(g.nz*sizeof(double)), fd, td;
         int hf = g.rl == NULL || hard_feasible(&g);
@@ -1104,6 +1391,10 @@ int main(int argc, char** argv){
             if(!ok) printf("test %d (N=%d nx=%d nu=%d): exitflags dense %d prob %d%s\n", k, N, nx, nu, ed, eo,
                     (feat & F_BIN) && bin_feasible ? " (enumeration of the binaries: feasible)" : "");
         }
+
+        // Sensitivities (unavailable or inaccurate with BnB, prox, coupling, F_EQ_GAIN, infeasible hard constraints)
+        if(ok && es >= 0 && eo > 0 && !(feat & (F_BIN|F_PSD|F_EQ_GAIN|F_COUPLING|F_EQ_COUPLING)) && hf)
+            ok = check_sensitivity(&g, &work, zo, k, (feat & F_EQ_DUP) != 0);
 
         // Warm start: perturb the fixed components of x_0 and resolve from the
         // previous working set
@@ -1291,6 +1582,7 @@ int main(int argc, char** argv){
     const int shift_ok = test_shift();
     const int bnb_ok = test_bnb_candidate();
     const int bnbobj_ok = test_bnb_objective();
+    const int zero_ok = test_zero_inputs();
     printf("%d/%d passed (%d with optimal solutions compared)\n", ntests-fails, ntests, compared);
     if(infeas > 0)
         printf("not compared: %d solves with soft constraints and infeasible hard constraints"
@@ -1301,5 +1593,9 @@ int main(int argc, char** argv){
     if(dense_bin_wrong > 0) printf("not compared: %d solves where dense branch and bound left a binary between its bounds\n", dense_bin_wrong);
     if(dense_failed > 0) printf("not compared: %d solves where dense DAQP reached its iteration limit or cycled\n", dense_failed);
     printf("F_SHARED: %d problems, %d with a change of the sharing\n", nshared, nshared_realloc);
-    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !bnbobj_ok;
+    printf("Sensitivities: %d compared with finite differences (%d with other multipliers of dependent constraints), %d skipped (active set changed), %d unavailable\n",
+            sens_compared, sens_nonunique, sens_skipped, sens_unavailable);
+    if(sens_unavailable > (sens_compared + sens_skipped)/50){ printf("too many unavailable sensitivities\n"); fails++; }
+    printf("Smoothed sensitivities: %d compared with the exact ones, %d degenerate, %d unavailable (weighted factorization)\n", smooth_compared, smooth_degenerate, smooth_unavailable);
+    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !bnbobj_ok || !zero_ok;
 }

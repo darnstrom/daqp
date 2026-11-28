@@ -27,6 +27,9 @@ typedef struct{
 }DAQPResult;
 
 void daqp_solve(DAQPResult* res, DAQPWorkspace *work);
+// Directional derivative of the latest solution (see api.c). Returns 1, or 0 if unavailable
+int daqp_sensitivity(DAQPWorkspace *work, const c_float *df, const c_float *dbu, const c_float *dbl,
+        c_float *dx, c_float *dlam);
 void daqp_quadprog(DAQPResult* res, DAQPProblem* qp,DAQPSettings* settings);
 void daqp_avi(DAQPResult *res, DAQPProblem* problem, DAQPSettings *settings);
 

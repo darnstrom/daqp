@@ -181,4 +181,5 @@ void reset_daqp_workspace(DAQPWorkspace *work){
     work->sing_ind=DAQP_EMPTY_IND;
     work->n_active =0;
     work->reuse_ind=0;
+    work->state &= ~DAQP_STATE_SOLVED; // (the working set of the solution is gone)
 }

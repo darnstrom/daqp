@@ -37,6 +37,7 @@ typedef struct{
 
     int *sense; // DAQP_SOFT or DAQP_BINARY per constraint (NULL: all hard)
     int binary_horizon; // DAQP_BINARY only at stages t < binary_horizon, relaxed at the others (0: at all stages)
+    int sensitivities; // Nonzero: memory for daqp_multistage_sensitivity (set before the setup)
 
     // BLASFEO matrices that the solver reads (referenced; daqp_multistage_pack forms them):
     // BAbt = [B'; A'], RSQrq = [R S; S' Q] (lower), DCt = [D'; C'], Et = [Eu'; Ex'], Ft = [Fu'; Fx']
@@ -71,6 +72,10 @@ void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work);
 // latest solve, valid until the next update or solve. Returns 0 if there are none (after branch and bound), 2 if the
 // elimination of equalities was found inaccurate (see docs/docs/multistage.md)
 int daqp_multistage_duals(DAQPWorkspace *work, c_float *lam, c_float *pi);
+// Derivative of the latest solution for the perturbation seed (tau 0: exact, > 0: smoothed; docs/docs/sensitivity.md),
+// with dx, dlam and dpi as res->x and daqp_multistage_duals (each may be NULL). Returns 1, or 0 if unavailable
+int daqp_multistage_sensitivity(DAQPWorkspace *work, const c_float tau, const DAQPMultistage *seed,
+        c_float *dx, c_float *dlam, c_float *dpi);
 // Whether DAQP cannot change the value of constraint id (a zero row of M, or a bound on a fixed x_0)
 int daqp_multistage_fixed_row(const DAQPWorkspace *work, const int id);
 void free_daqp_multistage(DAQPWorkspace *work);

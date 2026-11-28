@@ -57,6 +57,12 @@ typedef struct{
     struct blasfeo_dvec u0; // Inputs fixed by the equalities
 }Stage;
 
+// As D, yp and dz of a stage, of the sensitivities (only with their memory: DAQPMultistage.sensitivities)
+typedef struct{
+    struct blasfeo_dmat D;
+    struct blasfeo_dvec yp, dz;
+}SensStage;
+
 typedef struct{
     DAQPMultistage *user;
     DAQPWorkspace *work;
@@ -100,6 +106,13 @@ typedef struct{
     c_float *bsave, *vcand, cand_fval, cand_slack;
     c_float *pic, *lamv; // Costates and multipliers of the latest solve
     int pi_valid, lam_valid;
+    int sens_valid; // The latest solve found a solution that daqp_multistage_sensitivity can differentiate
+    // Sensitivities: side weights, hard constraints (1/2: refined upper/lower, 3/4: fixed inputs), tau of ss (-1 none)
+    c_float *swl, *swu, *snu, *sgw, stau;
+    char *seq;
+    int sneq, sens; // (sens: the memory of the sensitivities is there)
+    SensStage *ss;
+    struct blasfeo_dmat sDw; // Scaled DCt of a stage
     int lam_done; // lamv is complete (else: the eliminated equalities and the bounds fixing x_0 are missing)
     c_float *vlast; // v that dz was last computed for
     int dz_valid;
@@ -1645,6 +1658,12 @@ static void multistage_memory(DAQPMultistageWork *ow, MultistageMem *M){
         multistage_new_mat(M, &S->D, n, n);
         multistage_new_vec(M, &S->z, n);
         multistage_new_vec(M, &S->dz, n);
+        if(ow->sens){
+            SensStage dummy, *ss = ow->ss != NULL ? ow->ss+t : &dummy; // (NULL when only the size is counted)
+            multistage_new_mat(M, &ss->D, n, n);
+            multistage_new_vec(M, &ss->yp, n);
+            multistage_new_vec(M, &ss->dz, n);
+        }
         multistage_new_vec(M, &S->yp, n);
         multistage_new_vec(M, &S->zc, n);
         multistage_new_vec(M, &S->rq, n);
@@ -1732,6 +1751,14 @@ static void multistage_memory(DAQPMultistageWork *ow, MultistageMem *M){
     multistage_new_mat(M, &ow->sAb, nv + ow->nsmax,
             nv < DAQP_MULTISTAGE_ACT_COLS ? (nv > D_PS ? nv : D_PS) : DAQP_MULTISTAGE_ACT_COLS);
     ow->sic = multistage_take(M, (nv + ow->nsmax + 1)*sizeof(c_float));
+    if(ow->sens){
+        ow->swl = multistage_take(M, m*sizeof(c_float));
+        ow->swu = multistage_take(M, m*sizeof(c_float));
+        ow->snu = multistage_take(M, m*sizeof(c_float));
+        ow->sgw = multistage_take(M, (ow->ngmax > 0 ? ow->ngmax : 1)*sizeof(c_float));
+        ow->seq = multistage_take(M, m*sizeof(char));
+        if(ow->ngmax > 0) multistage_new_mat(M, &ow->sDw, nmax, ow->ngmax);
+    }
     ow->rows = multistage_take(M, (size_t)ow->nslots*nv*sizeof(c_float));
 }
 
@@ -1790,6 +1817,7 @@ static int multistage_x0free(const DAQPMultistage *user, int *x0src){
 // alone (every bound and general constraint a candidate). ns: number of soft constraints
 static void multistage_dims(DAQPMultistageWork *ow, const DAQPMultistage *user, const int worst, const int ns){
     int t, i;
+    ow->sens = user->sensitivities != 0;
     ow->N = user->N + ow->x0free;
     if(ow->x0free) ow->st[0].nu = ow->st[0].nn = user->nx[0];
     for(t = 0; t <= ow->N; t++){
@@ -1822,10 +1850,11 @@ static DAQPMultistageWork* multistage_head(MultistageMem *M, const DAQPMultistag
     int *x0src = multistage_take(M, (nx0+1)*sizeof(int));
     c_float *x0 = multistage_take(M, (nx0+1)*sizeof(c_float));
     Stage *st = multistage_take(M, (user->N+2)*sizeof(Stage));
+    SensStage *ss = user->sensitivities ? multistage_take(M, (user->N+2)*sizeof(SensStage)) : NULL;
     if(ow == NULL) return NULL;
     memset(ow, 0, sizeof(*ow));
     memset(st, 0, (user->N+2)*sizeof(Stage));
-    ow->user = (DAQPMultistage*)user; ow->x0src = x0src; ow->x0 = x0; ow->st = st;
+    ow->user = (DAQPMultistage*)user; ow->x0src = x0src; ow->x0 = x0; ow->st = st; ow->ss = ss;
     return ow;
 }
 
@@ -1983,7 +2012,7 @@ int setup_daqp_multistage_mem(DAQPMultistage *user, DAQPWorkspace *work, void *m
 int daqp_multistage_update(DAQPWorkspace *work, const int mask){
     DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
     int refactor = mask & DAQP_MULTISTAGE_UPDATE_MATRICES, reset, ws_switch, flag;
-    ow->pi_valid = ow->lam_valid = 0; // Of the previous problem
+    ow->pi_valid = ow->lam_valid = ow->sens_valid = 0; // Of the previous problem
     ow->bw_from = -1;
     multistage_bind(ow);
     multistage_fetch_bounds(ow);
@@ -2272,6 +2301,18 @@ static int multistage_solve_ldp(DAQPMultistageWork *ow){
     return exitflag;
 }
 
+// x <-- [x_0; u_0; x_1; ...] of the user from dz (sens: from that of the sensitivities)
+static void multistage_unpack_x(DAQPMultistageWork *ow, c_float *x, const int sens){
+    int t;
+    for(t = ow->x0free; t <= ow->N; t++){
+        Stage *S = ow->st+t;
+        const c_float *z = sens ? ow->ss[t].dz.pa : S->dz.pa;
+        memcpy(x, z + S->nu, S->nx*sizeof(c_float));
+        memcpy(x + S->nx, z, S->nu*sizeof(c_float));
+        x += S->nx + S->nu;
+    }
+}
+
 // Solution z_lqr + dz (in dz; to x if not NULL) and its objective
 static c_float multistage_solution(DAQPMultistageWork *ow, c_float *x){
     DAQPWorkspace *work = ow->work;
@@ -2294,12 +2335,7 @@ static c_float multistage_solution(DAQPMultistageWork *ow, c_float *x){
         fval = ow->Jlqr;
         for(i = 0; i < ow->nv; i++) fval += 0.5*work->u[i]*work->u[i];
     }
-    for(t = ow->x0free; x != NULL && t <= ow->N; t++){ // [x_0; u_0; x_1; ...] of the user
-        Stage *S = ow->st+t;
-        memcpy(x, S->dz.pa + S->nu, S->nx*sizeof(c_float));
-        memcpy(x + S->nx, S->dz.pa, S->nu*sizeof(c_float));
-        x += S->nx + S->nu;
-    }
+    if(x != NULL) multistage_unpack_x(ow, x, 0);
     return fval;
 }
 
@@ -2319,6 +2355,7 @@ static void multistage_multipliers(DAQPMultistageWork *ow, const int exitflag, c
 
 void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work){
     DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
+    ow->stau = -1; // (the factorization of the sensitivities is of the latest solve)
     const int infeasible = ow->infeasible || multistage_x0_infeasible(ow);
     int i;
 #ifdef PROFILING
@@ -2338,6 +2375,7 @@ void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work){
 #endif
     res->fval = multistage_solution(ow, res->x);
     multistage_multipliers(ow, res->exitflag, infeasible);
+    ow->sens_valid = res->exitflag > 0 && !infeasible && work->bnb == NULL && ow->eps == 0;
     // (not after an iteration or time limit: that working set is still a valid warm start)
     ow->ws_cold = res->exitflag == DAQP_EXIT_INFEASIBLE && !infeasible && work->bnb == NULL;
     if(res->lam != NULL) memcpy(res->lam, ow->lamv, work->m*sizeof(c_float));
@@ -2376,6 +2414,265 @@ int daqp_multistage_duals(DAQPWorkspace *work, c_float *lam, c_float *pi){
     if(pi != NULL) memcpy(pi, ow->pic, ow->npi*sizeof(c_float));
     return ow->elim_bad ? 2 : 1; // (2: the elimination was found inaccurate, see DAQP_MULTISTAGE_ELIM_CHECK)
 }
+
+// Sensitivities: constraint sides as penalties w/2 (a'dz - db)^2, one weighted Riccati factorization, passes per seed
+
+// Refinement of the hard constraints: relative tolerance, pass limit, and weight relative to the Hessian
+#define DAQP_MULTISTAGE_SENS_TOL 1e-11
+#define DAQP_MULTISTAGE_SENS_ITER 30
+#define DAQP_MULTISTAGE_SENS_RHO 1e7
+#define DAQP_MULTISTAGE_SENS_FIX 1e14 // Weight that fixes hard input bounds, relative to their diagonal
+
+// CHKS-smoothed weight of l, s >= 0, l s = 0: lt^2/tau with lt = ((l-s) + sqrt((l-s)^2 + 4 tau))/2
+static c_float multistage_chks(const c_float l, const c_float s, const c_float tau){
+    const c_float d = l - s, r = sqrt(d*d + 4*tau), lt = d >= 0 ? 0.5*(d + r) : 2*tau/(r - d); // (no cancellation)
+    return lt*lt/tau;
+}
+
+// 1/rho and w of the penalty w s + s^2/(2 rho) of side sgn (1: upper, -1: lower) of soft constraint id (unscaled)
+static void multistage_soft(DAQPWorkspace *work, const int id, const int sgn, c_float *irho, c_float *w){
+    const c_float sc = work->scaling != NULL ? work->scaling[id] : 1;
+    c_float rho = work->settings->rho_soft/(sc*sc);
+    *w = work->settings->w_soft*sc;
+#ifdef DAQP_SOFT_WEIGHTS
+    if(work->rho_ls != NULL){ const c_float r = sgn > 0 ? work->rho_us[id] : work->rho_ls[id]; if(r != 0) rho = r; }
+    if(work->w_ls != NULL){ const c_float ww = sgn > 0 ? work->w_us[id] : work->w_ls[id]; if(ww != 0) *w = ww; }
+#else
+    (void)sgn;
+#endif
+    *irho = 1/rho;
+}
+
+// Smoothed weight of side sgn of constraint id (value v, bound b, multiplier lam); soft: with its slack in series
+static c_float multistage_smooth_side(DAQPWorkspace *work, const int id, const c_float v, const c_float b,
+        const int sgn, const c_float lam, const c_float tau){
+    const c_float l = sgn*lam > 0 ? sgn*lam : 0, viol = sgn*(v - b);
+    c_float a, w;
+    if(!(work->sense[id] & DAQP_SOFT)) return multistage_chks(l, viol < 0 ? -viol : 0, tau);
+    multistage_soft(work, id, sgn, &a, &w);
+    const c_float s = viol > 0 ? viol : 0, mu = w + s*a - l; // (slack, and the multiplier of s >= 0)
+    const c_float w1 = multistage_chks(l, s - viol, tau), w2 = multistage_chks(mu > 0 ? mu : 0, s, tau);
+    return w1*(a + w2)/(a + w1 + w2);
+}
+
+// The sensitivity stage of stage S
+#define SS(S) (ow->ss + ((S) - ow->st))
+
+// The weights at the solution and the Riccati factorization with them (in ss). Returns -1 if it breaks down
+static int multistage_sens_factor(DAQPMultistageWork *ow, const c_float tau){
+    DAQPWorkspace *work = ow->work;
+    c_float hmax = 0;
+    int t, i, j, k;
+    for(t = 0; t <= ow->N; t++)
+        for(i = 0; i < ow->st[t].nu + ow->st[t].nx; i++)
+            if(fabs(BLASFEO_DMATEL(ow->st[t].RSQ, i, i)) > hmax) hmax = fabs(BLASFEO_DMATEL(ow->st[t].RSQ, i, i));
+    if(hmax == 0) hmax = 1;
+    ow->sneq = 0;
+    for(t = ow->N; t >= 0; t--){
+        Stage *S = ow->st+t;
+        const int nu = S->nu, nx = S->nx, n = nu+nx;
+        const c_float *z = S->dz.pa; // (the solution)
+        for(i = 0; i < S->nb + S->ng; i++){
+            const int id = S->c0 + i, bnd = i < S->nb, kg = i - S->nb, sense = work->sense[id];
+            const c_float lo = bnd ? S->lb[i] : S->lg[kg], up = bnd ? S->ub[i] : S->ug[kg];
+            c_float v = 0, a2 = 1, irho, w;
+            if(bnd) v = z[S->idxb[i]];
+            else for(j = 0, a2 = 0; j < n; j++){ const c_float aj = BLASFEO_DMATEL(S->DCt, j, kg); v += aj*z[j]; a2 += aj*aj; }
+            ow->swl[id] = ow->swu[id] = 0; ow->seq[id] = 0;
+            if(daqp_multistage_fixed_row(work, id) || a2 == 0) continue; // (its value is given)
+            const int eq = !(sense & DAQP_SOFT) && multistage_eq_bounds(lo, up), lower = !eq && (sense & DAQP_LOWER);
+            if(tau > 0 && !eq){
+                if(up < DAQP_INF) ow->swu[id] = multistage_smooth_side(work, id, v, up, 1, ow->lamv[id], tau);
+                if(lo > -DAQP_INF) ow->swl[id] = multistage_smooth_side(work, id, v, lo, -1, ow->lamv[id], tau);
+            }
+            else if(eq || (sense & DAQP_ACTIVE)){ // The working set: hard, or a soft constraint with a nonzero slack
+                c_float *wv = lower ? ow->swl : ow->swu;
+                if(!eq && (sense & DAQP_SOFT) && !(sense & DAQP_SLACK_FIXED)){ multistage_soft(work, id, lower ? -1 : 1, &irho, &w); wv[id] = irho; }
+                else if(bnd && S->idxb[i] < nu) ow->seq[id] = lower ? 4 : 3; // (fixed, weight below)
+                else{ ow->seq[id] = lower ? 2 : 1; ow->sneq++; wv[id] = DAQP_MULTISTAGE_SENS_RHO*hmax/a2; }
+            }
+        }
+        // RSQ + the weighted constraints (general constraints by DCt diag(w) DCt', bounds on the diagonal below)
+        blasfeo_dgecp(n, n, S->RSQ, 0, 0, &ow->sH, 0, 0);
+        if(S->ng > 0){
+            blasfeo_dgecp(n, S->ng, S->DCt, 0, 0, &ow->sDw, 0, 0);
+            for(k = 0; k < S->ng; k++)
+                blasfeo_dcolsc(n, sqrt(ow->swu[S->c0+S->nb+k] + ow->swl[S->c0+S->nb+k]), &ow->sDw, 0, k);
+            blasfeo_dsyrk_ln(n, S->ng, 1.0, &ow->sDw, 0, 0, &ow->sDw, 0, 0, 1.0, &ow->sH, 0, 0, &ow->sH, 0, 0);
+        }
+        // Classical recursion (P_t may be indefinite): H += BAbt P_{t+1} BAbt', D = [Luu; Lxu], P_t = Hxx - Lxu Lxu'
+        if(t < ow->N && S[1].nx > 0){
+            blasfeo_dgemm_nt(n, S[1].nx, S[1].nx, 1.0, S->BAbt, 0, 0, &SS(S+1)->D, S[1].nu, S[1].nu, 0.0, &ow->sT, 0, 0, &ow->sT, 0, 0);
+            blasfeo_dsyrk_ln(n, S[1].nx, 1.0, &ow->sT, 0, 0, S->BAbt, 0, 0, 1.0, &ow->sH, 0, 0, &ow->sH, 0, 0);
+        }
+        for(i = 0; i < S->nb; i++){ // Bounds; hard input bounds fixed by a dominating weight (no refinement)
+            const int id = S->c0+i, j = S->idxb[i];
+            const c_float d = fabs(BLASFEO_DMATEL(&ow->sH, j, j)) > hmax ? fabs(BLASFEO_DMATEL(&ow->sH, j, j)) : hmax;
+            if(ow->seq[id] == 3) ow->swu[id] = DAQP_MULTISTAGE_SENS_FIX*d;
+            if(ow->seq[id] == 4) ow->swl[id] = DAQP_MULTISTAGE_SENS_FIX*d;
+            BLASFEO_DMATEL(&ow->sH, j, j) += ow->swu[id] + ow->swl[id];
+        }
+        if(nu > 0){
+            blasfeo_dpotrf_l_mn(n, nu, &ow->sH, 0, 0, &SS(S)->D, 0, 0);
+            for(i = 0; i < nu; i++) if(!(BLASFEO_DMATEL(&SS(S)->D, i, i) > 0)) return -1;
+        }
+        if(nx > 0){
+            if(nu > 0){ // (Lxu copied: syrk_ln with row offsets is wrong in some BLASFEO targets)
+                blasfeo_dgecp(nx, nu, &SS(S)->D, nu, 0, &ow->sAt, 0, 0);
+                blasfeo_dsyrk_ln(nx, nu, -1.0, &ow->sAt, 0, 0, &ow->sAt, 0, 0, 1.0, &ow->sH, nu, nu, &SS(S)->D, nu, nu);
+            }
+            else blasfeo_dgecp(nx, nx, &ow->sH, 0, 0, &SS(S)->D, 0, 0);
+            blasfeo_dtrtr_l(nx, &SS(S)->D, nu, nu, &SS(S)->D, nu, nu);
+        }
+    }
+    return 0;
+}
+
+// Entry i of vector v of seed at (internal) stage t (0 for the stage of a free x_0)
+#define DAQP_MULTISTAGE_SV(v, t, i) ((t) >= ow->x0free && (v) != NULL && (v)[(t)-ow->x0free] != NULL ? (v)[(t)-ow->x0free][i] : 0)
+
+// One backward and one forward pass for the seed, with the multipliers snu of the hard constraints (dz in ss)
+static void multistage_sens_pass(DAQPMultistageWork *ow, const DAQPMultistage *sd){
+    struct blasfeo_dvec *rq = &ow->wg, *g = &ow->wc0, *sv = &ow->ws, *tv = &ow->wb, gw;
+    int t, i, j;
+    for(t = ow->N; t >= 0; t--){
+        Stage *S = ow->st+t;
+        const int nu = S->nu, nx = S->nx, n = nu+nx;
+        for(j = 0; j < nu; j++) rq->pa[j] = DAQP_MULTISTAGE_SV(sd->r, t, j);
+        for(j = 0; j < nx; j++) rq->pa[nu+j] = DAQP_MULTISTAGE_SV(sd->q, t, j);
+        for(i = 0; i < S->nb; i++){
+            const int id = S->c0+i;
+            rq->pa[S->idxb[i]] += ow->snu[id] - ow->swu[id]*DAQP_MULTISTAGE_SV(sd->ub, t, i) - ow->swl[id]*DAQP_MULTISTAGE_SV(sd->lb, t, i);
+        }
+        if(S->ng > 0){
+            for(i = 0; i < S->ng; i++){
+                const int id = S->c0+S->nb+i;
+                ow->sgw[i] = ow->swu[id]*DAQP_MULTISTAGE_SV(sd->ug, t, i) + ow->swl[id]*DAQP_MULTISTAGE_SV(sd->lg, t, i) - ow->snu[id];
+            }
+            blasfeo_create_dvec(S->ng, &gw, ow->sgw);
+            blasfeo_dgemv_n(n, S->ng, -1.0, S->DCt, 0, 0, &gw, 0, 1.0, rq, 0, rq, 0);
+        }
+        if(t == ow->N){ blasfeo_dveccp(nx, rq, 0, &SS(S)->yp, 0); continue; }
+        // g = [r; q] + BAbt (P_{t+1} b + p_{t+1}), [y; p_t] = Luu\g_u, g_x - Lxu y
+        const int nx1 = S[1].nx, nu1 = S[1].nu;
+        for(j = 0; j < nx1; j++) tv->pa[j] = DAQP_MULTISTAGE_SV(sd->b, t, j);
+        blasfeo_dgemv_n(nx1, nx1, 1.0, &SS(S+1)->D, nu1, nu1, tv, 0, 1.0, &SS(S+1)->yp, nu1, sv, 0);
+        blasfeo_dgemv_n(n, nx1, 1.0, S->BAbt, 0, 0, sv, 0, 1.0, rq, 0, g, 0);
+        if(nu > 0) blasfeo_dtrsv_lnn_mn(n, nu, &SS(S)->D, 0, 0, g, 0, &SS(S)->yp, 0);
+        else blasfeo_dveccp(S->nx, g, 0, &SS(S)->yp, 0); // (BLASFEO's trsv returns at once for nu = 0)
+    }
+    for(j = 0; !ow->x0free && j < ow->st[0].nx; j++) SS(ow->st)->dz.pa[ow->st[0].nu+j] = DAQP_MULTISTAGE_SV(sd->lb, 0, ow->x0src[j]);
+    for(t = 0; t < ow->N; t++){ // u = -Luu'\(y + Lxu' x), x_{t+1} = BAbt'[u; x] + b
+        Stage *S = ow->st+t;
+        const int nu = S->nu, n = nu+S->nx, nx1 = S[1].nx;
+        for(j = 0; j < nu; j++) SS(S)->dz.pa[j] = -SS(S)->yp.pa[j];
+        bf_trsv_ltn_mn(n, nu, &SS(S)->D, &SS(S)->dz);
+        for(j = 0; j < nx1; j++) sv->pa[j] = DAQP_MULTISTAGE_SV(sd->b, t, j);
+        blasfeo_dgemv_t(n, nx1, 1.0, S->BAbt, 0, 0, &SS(S)->dz, 0, 1.0, sv, 0, &SS(S+1)->dz, S[1].nu);
+    }
+}
+
+// a'dz of constraint i of stage t, and the seed of its upper (*du) and lower (*dl) bound
+static c_float multistage_sens_row(DAQPMultistageWork *ow, const DAQPMultistage *sd, const int t, const int i,
+        c_float *du, c_float *dl){
+    Stage *S = ow->st+t;
+    const int bnd = i < S->nb, k = bnd ? i : i - S->nb;
+    c_float v = 0;
+    int j;
+    *du = bnd ? DAQP_MULTISTAGE_SV(sd->ub, t, k) : DAQP_MULTISTAGE_SV(sd->ug, t, k);
+    *dl = bnd ? DAQP_MULTISTAGE_SV(sd->lb, t, k) : DAQP_MULTISTAGE_SV(sd->lg, t, k);
+    if(bnd) return SS(S)->dz.pa[S->idxb[i]];
+    for(j = 0; j < S->nu + S->nx; j++) v += BLASFEO_DMATEL(S->DCt, j, k)*SS(S)->dz.pa[j];
+    return v;
+}
+
+// Stationarity residual of stage t without the fixed bounds (in wg): their multipliers are its negation
+static void multistage_sens_grad(DAQPMultistageWork *ow, const DAQPMultistage *sd, const int t){
+    Stage *S = ow->st+t;
+    const int nu = S->nu, n = nu + S->nx;
+    struct blasfeo_dvec *g = &ow->wg, *dz = &SS(S)->dz;
+    int i, j;
+    blasfeo_dsymv_l(n, 1.0, S->RSQ, 0, 0, dz, 0, 0.0, g, 0, g, 0);
+    for(j = 0; j < nu; j++) g->pa[j] += DAQP_MULTISTAGE_SV(sd->r, t, j);
+    for(j = 0; j < S->nx; j++) g->pa[nu+j] += DAQP_MULTISTAGE_SV(sd->q, t, j);
+    for(i = 0; i < S->nb + S->ng; i++){
+        const int id = S->c0+i;
+        if(ow->seq[id] > 2) continue;
+        c_float du, dl;
+        const c_float v = multistage_sens_row(ow, sd, t, i, &du, &dl);
+        const c_float c = ow->seq[id] ? ow->snu[id] : ow->swu[id]*(v - du) + ow->swl[id]*(v - dl);
+        if(i < S->nb) g->pa[S->idxb[i]] += c;
+        else for(j = 0; j < n; j++) g->pa[j] += BLASFEO_DMATEL(S->DCt, j, i - S->nb)*c;
+    }
+    if(t < ow->N && S[1].nx > 0){ // pi_{t+1} = P_{t+1} x_{t+1} + p_{t+1}
+        Stage *S1 = S+1;
+        blasfeo_dgemv_n(S1->nx, S1->nx, 1.0, &SS(S1)->D, S1->nu, S1->nu, &SS(S1)->dz, S1->nu, 1.0, &SS(S1)->yp, S1->nu, &ow->ws, 0);
+        blasfeo_dgemv_n(n, S1->nx, 1.0, S->BAbt, 0, 0, &ow->ws, 0, 1.0, g, 0, g, 0);
+    }
+}
+
+int daqp_multistage_sensitivity(DAQPWorkspace *work, const c_float tau, const DAQPMultistage *seed,
+        c_float *dx, c_float *dlam, c_float *dpi){
+    DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
+    const c_float ts = tau > 0 ? tau : 0;
+    int t, i, j, iter;
+    if(!ow->sens || !ow->sens_valid || seed == NULL) return 0;
+    for(t = 0; t < ow->N; t++) if(ow->st[t].nc > 0) return 0;
+    if(ow->stau != ts){
+        // The weights at the solution (in dz) with its complete multipliers, and the weighted factorization
+        multistage_solution(ow, NULL);
+        if(!ow->lam_done) multistage_duals(ow, 1);
+        ow->stau = ts;
+        if(multistage_sens_factor(ow, ts) < 0){ ow->stau = -1; return 0; }
+    }
+    // Passes, the multipliers of the hard constraints refined (snu += w (a'dz - db)) until a'dz = db
+    memset(ow->snu, 0, ow->m*sizeof(c_float));
+    for(iter = 0; ; iter++){
+        c_float res = 0, sc = 1;
+        multistage_sens_pass(ow, seed);
+        if(ow->sneq == 0) break;
+        for(t = 0; t <= ow->N; t++){
+            Stage *S = ow->st+t;
+            for(i = 0; i < S->nb + S->ng; i++){
+                const int id = S->c0+i;
+                if(!ow->seq[id] || ow->seq[id] > 2) continue;
+                c_float du, dl;
+                const c_float v = multistage_sens_row(ow, seed, t, i, &du, &dl), b = ow->seq[id] == 1 ? du : dl;
+                ow->snu[id] += (ow->seq[id] == 1 ? ow->swu[id] : ow->swl[id])*(v - b);
+                if(fabs(v - b) > res) res = fabs(v - b);
+                if(fabs(b) > sc) sc = fabs(b);
+            }
+        }
+        if(res <= DAQP_MULTISTAGE_SENS_TOL*sc) break;
+        if(iter+1 >= DAQP_MULTISTAGE_SENS_ITER) return 0; // (nearly dependent hard constraints)
+    }
+    if(dx != NULL) multistage_unpack_x(ow, dx, 1);
+    // dlam = w (a'dz - db) (hard: snu), dpi = P_t x_t + p_t (the bounds fixing x_0: -(P_0 x_0 + p_0))
+    for(t = 0; dlam != NULL && t <= ow->N; t++){
+        Stage *S = ow->st+t;
+        for(i = 0, j = 0; i < S->nb; i++) j |= ow->seq[S->c0+i] > 2;
+        if(j) multistage_sens_grad(ow, seed, t);
+        for(i = 0; i < S->nb + S->ng; i++){
+            const int id = S->c0+i;
+            c_float du, dl;
+            const c_float v = multistage_sens_row(ow, seed, t, i, &du, &dl);
+            dlam[id] = ow->seq[id] > 2 ? -ow->wg.pa[S->idxb[i]] : ow->seq[id] ? ow->snu[id] : ow->swu[id]*(v - du) + ow->swl[id]*(v - dl);
+        }
+    }
+    for(t = ow->x0free; t <= ow->N; t++){
+        Stage *St = ow->st+t;
+        if((t == ow->x0free ? (dlam == NULL || ow->x0free) : dpi == NULL) || St->nx == 0) continue;
+        blasfeo_dgemv_n(St->nx, St->nx, 1.0, &SS(St)->D, St->nu, St->nu, &SS(St)->dz, St->nu, 1.0, &SS(St)->yp, St->nu, &ow->ws, 0);
+        for(j = 0; j < St->nx; j++){
+            const c_float l = ow->ws.pa[j];
+            if(t == ow->x0free) dlam[ow->x0src[j]] = -l;
+            else *dpi++ = l;
+        }
+    }
+    return 1;
+}
+#undef SS
+#undef DAQP_MULTISTAGE_SV
 
 int daqp_multistage_fixed_row(const DAQPWorkspace *work, const int id){
     const DAQPMultistageWork *ow = (const DAQPMultistageWork*)work->Mop->data;

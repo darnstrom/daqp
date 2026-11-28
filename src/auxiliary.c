@@ -463,7 +463,7 @@ static void daqp_solve_Lt(const c_float *L, c_float *x, const int n){
     }
 }
 // Row id of M (rows id < ms are rows of Rinv) times v
-static c_float daqp_row_dot(DAQPWorkspace *work, const int id, const c_float* v){
+c_float daqp_row_dot(DAQPWorkspace *work, const int id, const c_float* v){
     int j, disp;
     c_float s = 0;
     if(id >= work->ms){
