@@ -184,14 +184,25 @@ static c_float daqp_bnb_sing_tol(DAQPWorkspace* work){
     return tol;
 }
 
+// The offset c between the objective J and the scale 0.5*fval of daqp_ldp (0.5*fval = J + c), with
+// c = 0.5*||v||^2 - fp - fval_offset, where fp is the objective removed by equality elimination
+c_float daqp_bnb_offset(const DAQPWorkspace* work){
+    c_float c = 0;
+    if(work->v != NULL) for(int i=0; i < work->n; i++) c += 0.5*work->v[i]*work->v[i];
+    if(work->eq != NULL && work->eq->installed) c -= work->eq->fp;
+    return c - work->fval_offset;
+}
+
 int daqp_bnb(DAQPWorkspace* work){
     return daqp_bnb_lb(work,-DAQP_INF);
 }
 
-int daqp_bnb_lb(DAQPWorkspace* work, const c_float lb){
+// Branch and bound; with u != NULL, the integer-feasible solution u of the LDP (with the objective fval in the scale
+// of work->fval, and the soft slack slack) is the incumbent
+static int daqp_bnb_run(DAQPWorkspace* work, const c_float lb, const c_float* u, const c_float fval, const c_float slack){
     int branch_id, exitflag;
     DAQPNode* node;
-    c_float *swp_ptr = NULL;
+    c_float *swp_ptr = NULL, slack_best = 0;
 
     exitflag = daqp_bnb_setup_root(work);
     if(exitflag < 0) return exitflag;
@@ -204,13 +215,10 @@ int daqp_bnb_lb(DAQPWorkspace* work, const c_float lb){
     if(work->n_active == work->bnb->neq)
         daqp_bnb_load_ws(work->bnb->root_WS,work->bnb->n_root_WS,work);
 
-    // Objective J = 0.5*fval - c, with c = 0.5*||v||^2 - fp, where fp is the objective
-    // removed by equality elimination (only needed for rel_subopt, fval_bound and lb)
+    // Objective J = 0.5*fval - c (only needed for rel_subopt, fval_bound and lb)
     c_float fval_bound0 = work->settings->fval_bound, fval_best = 0, c = 0;
-    if(work->settings->rel_subopt > 0 || fval_bound0 < DAQP_INF || lb > -DAQP_INF){
-        if(work->v != NULL) for(int i=0; i < work->n; i++) c += 0.5*work->v[i]*work->v[i];
-        if(work->eq != NULL && work->eq->installed) c -= work->eq->fp;
-    }
+    if(work->settings->rel_subopt > 0 || fval_bound0 < DAQP_INF || lb > -DAQP_INF)
+        c = daqp_bnb_offset(work);
     work->settings->fval_bound = fval_bound0 + c;
 
     // Start from a user-provided integer-feasible solution
@@ -222,6 +230,14 @@ int daqp_bnb_lb(DAQPWorkspace* work, const c_float lb){
                     lb,work->settings);
             swp_ptr = work->xold; // Marks that a feasible solution is stored in xold
         }
+    }
+    if(u != NULL && (swp_ptr == NULL || fval < fval_best) && 0.5*fval < work->settings->fval_bound){
+        for(int i = 0; i < work->n; i++) work->xold[i] = u[i];
+        fval_best = fval;
+        slack_best = slack;
+        work->settings->fval_bound = daqp_bnb_bound(fval_best,c+daqp_bnb_reg(work->xold,lb,work),
+                lb,work->settings);
+        swp_ptr = work->xold;
     }
 
     work->bnb->itercount=0;
@@ -264,6 +280,7 @@ int daqp_bnb_lb(DAQPWorkspace* work, const c_float lb){
         branch_id = daqp_get_branch_id(work);
         if(branch_id==DAQP_EMPTY_IND){// Nothing to branch over => integer feasible
             fval_best = work->fval;
+            slack_best = work->soft_slack;
             work->settings->fval_bound = daqp_bnb_bound(fval_best,c+daqp_bnb_reg(work->u,lb,work),
                     lb,work->settings);
             swp_ptr=work->xold; work->xold= work->u; work->u=swp_ptr; // Store feasible sol
@@ -286,11 +303,58 @@ int daqp_bnb_lb(DAQPWorkspace* work, const c_float lb){
     }
     else{
         work->fval = fval_best;
+        work->soft_slack = slack_best;
         // Let work->u point to the best feasible solution
         swp_ptr=work->u; work->u= work->xold; work->xold=swp_ptr;
         // Exploration ended early (time/iteration limit, cycling) => not proven optimal
         return exitflag < DAQP_EXIT_INFEASIBLE ? DAQP_EXIT_FEASIBLE : DAQP_EXIT_OPTIMAL;
     }
+}
+
+int daqp_bnb_lb(DAQPWorkspace* work, const c_float lb){
+    return daqp_bnb_run(work, lb, NULL, 0, 0);
+}
+
+int daqp_bnb_from(DAQPWorkspace* work, const c_float* u, const c_float fval, const c_float slack){
+    return daqp_bnb_run(work, -DAQP_INF, u, fval, slack);
+}
+
+// Restore the working set of node (its fixed binaries and the stored working set) from the current one: remove the
+// constraints that are not in it and add the missing ones. Returns 0 if it has to be rebuilt instead
+static int daqp_bnb_restore_ws(DAQPNode* node, DAQPWorkspace* work){
+    int i, id, ok = 1, *mark = work->bnb->mark;
+    const int *ws = work->bnb->tree_WS+node->WS_start, nws = node->WS_end-node->WS_start;
+    if(mark == NULL) return 0;
+    // mark: 1 (lower) or 2 (upper) for the stored constraints, +4 for the fixed binaries
+    for(i = 0; i < nws; i++) mark[DAQP_REMOVE_LOWER_FLAG(ws[i])] = DAQP_EXTRACT_LOWER_FLAG(ws[i]) ? 1 : 2;
+    for(i = 0; i <= node->depth; i++)
+        mark[DAQP_REMOVE_LOWER_FLAG(work->bnb->fixed_ids[i])] = DAQP_EXTRACT_LOWER_FLAG(work->bnb->fixed_ids[i]) ? 5 : 6;
+    for(i = work->n_active-1; ok && i >= work->bnb->neq; i--){
+        id = work->WS[i];
+        if(DAQP_IS_BINARY(id)) work->sense[id] &= ~DAQP_IMMUTABLE;
+        if((mark[id]&3) == (DAQP_IS_LOWER(id) ? 1 : 2)){
+            if(mark[id]&4) DAQP_SET_IMMUTABLE(id);
+            work->lam[i] = DAQP_IS_LOWER(id) ? -1 : 1;
+        }
+        else{
+            daqp_remove_constraint(work,i);
+            ok = work->sing_ind == DAQP_EMPTY_IND;
+        }
+    }
+    // A missing fixed binary that is dependent is not decided here (free constraints are active) => rebuild
+    for(i = 0; ok && i <= node->depth; i++){
+        id = work->bnb->fixed_ids[i];
+        if(DAQP_IS_ACTIVE(DAQP_REMOVE_LOWER_FLAG(id))) continue;
+        daqp_add_upper_lower(id,work);
+        ok = work->sing_ind == DAQP_EMPTY_IND;
+        if(ok) DAQP_SET_IMMUTABLE(DAQP_REMOVE_LOWER_FLAG(id));
+    }
+    if(ok) daqp_bnb_load_ws(ws,nws,work);
+    for(i = 0; i < nws; i++) mark[DAQP_REMOVE_LOWER_FLAG(ws[i])] = 0;
+    for(i = 0; i <= node->depth; i++) mark[DAQP_REMOVE_LOWER_FLAG(work->bnb->fixed_ids[i])] = 0;
+    work->bnb->n_clean = work->bnb->neq; // (the fixed binaries are no longer a prefix)
+    if(ok) work->bnb->nWS = node->WS_start;
+    return ok;
 }
 
 int daqp_process_node(DAQPNode* node, DAQPWorkspace* work){
@@ -302,17 +366,34 @@ int daqp_process_node(DAQPNode* node, DAQPWorkspace* work){
         // Setup relaxation
         if(work->bnb->n_nodes==0 || (node-1)->depth!=node->depth){
             // Sibling has been processed => need to fix workspace state
-            // Retain only fixed constraints of common ancestors (robust to pruned nodes)
-            if(work->bnb->n_clean > work->bnb->neq+node->depth)
-                work->bnb->n_clean = work->bnb->neq+node->depth;
-            daqp_node_cleanup_workspace(work->bnb->n_clean,work);
-            if(daqp_warmstart_node(node,work) < 0) return DAQP_EXIT_INFEASIBLE;
+            if(!daqp_bnb_restore_ws(node,work)){
+                // Retain only fixed constraints of common ancestors (robust to pruned nodes)
+                if(work->bnb->n_clean > work->bnb->neq+node->depth)
+                    work->bnb->n_clean = work->bnb->neq+node->depth;
+                daqp_node_cleanup_workspace(work->bnb->n_clean,work);
+                if(daqp_warmstart_node(node,work) < 0) return DAQP_EXIT_INFEASIBLE;
+            }
         }
         else{
             daqp_add_upper_lower(node->bin_id,work);
             work->sense[DAQP_REMOVE_LOWER_FLAG(node->bin_id)] |= DAQP_IMMUTABLE; //Equality
-            if(work->sing_ind != DAQP_EMPTY_IND){ // Need to cold start to not miss integer feasible
-                if(daqp_setup_cold_bnb(node,work) < 0) return DAQP_EXIT_INFEASIBLE;
+            if(work->sing_ind != DAQP_EMPTY_IND){
+                if(daqp_implied_last(work)){ // Need to cold start to not miss integer feasible
+                    if(daqp_setup_cold_bnb(node,work) < 0) return DAQP_EXIT_INFEASIBLE;
+                }
+                else{
+                    // Singular step along the dependency (in lam_star), oriented so that the dual objective
+                    // increases (the binary is an equality: its multiplier has no sign)
+                    int i;
+                    c_float r = 0, scale = 1, term;
+                    for(i = 0; i <= work->sing_ind; i++){
+                        term = work->lam_star[i]*(DAQP_IS_LOWER(work->WS[i]) ? work->dlower[work->WS[i]] : work->dupper[work->WS[i]]);
+                        r += term;
+                        scale += term < 0 ? -term : term;
+                    }
+                    if(r > work->settings->primal_tol*scale) for(i = 0; i <= work->sing_ind; i++) work->lam_star[i] = -work->lam_star[i];
+                    if(!daqp_remove_blocking(work)) return DAQP_EXIT_INFEASIBLE;
+                }
             }
         }
         // Add binary constraint

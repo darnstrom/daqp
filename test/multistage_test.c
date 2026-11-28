@@ -291,7 +291,8 @@ static void generate(Gen* g, int N, int nxb, int nub, int tv, int feat){
                 double *lo = NULL, *hi = NULL; int x0;
                 bound_ptr(o, k, &lo, &hi, &x0);
                 if(lo != o->lb[t] + g->ubase[t]) continue;
-                o->sense[k] |= DAQP_BINARY;
+                o->sense[k] = DAQP_BINARY; // (not soft)
+                if(g->rl != NULL) g->soft[k] = 0;
                 g->bin[g->nbin++] = k;
             }
         }
@@ -306,6 +307,7 @@ static int solve_dense(const Gen* g, double* z, double* fval, double* time);
 // Reference for binary constraints without branch and bound: the best of the
 // QPs with each binary constraint fixed at one of its bounds (all 2^nbin).
 // Returns whether one is feasible (with its objective in fbest)
+static double objective_soft(const Gen* g, const double* z);
 static int binaries_brute_force(Gen* g, double* fbest){
     DAQPMultistage* o = &g->prob;
     double *lo[8], *hi[8], l0[8], h0[8], *z = malloc(g->nz*sizeof(double)), f, t;
@@ -317,7 +319,7 @@ static int binaries_brute_force(Gen* g, double* fbest){
     }
     for(int c = 0; c < (1 << g->nbin); c++){
         for(int i = 0; i < g->nbin; i++) *lo[i] = *hi[i] = (c >> i) & 1 ? h0[i] : l0[i];
-        if(solve_dense(g, z, &f, &t) > 0 && (!found || f < *fbest)){ *fbest = f; found = 1; }
+        if(solve_dense(g, z, &f, &t) > 0 && (f = objective_soft(g, z), !found || f < *fbest)){ *fbest = f; found = 1; }
     }
     for(int i = 0; i < g->nbin; i++){ *lo[i] = l0[i]; *hi[i] = h0[i]; o->sense[g->bin[i]] |= DAQP_BINARY; }
     free(z);
@@ -581,16 +583,30 @@ static double kkt_full(const Gen* g, const double* z, const double* lam, const d
     return res/scale;
 }
 
-// The solutions agree: in the objective, or in z with soft constraints (the
-// objective then also has the penalty of the slacks)
-static int agree(const Gen* g, double fd, double fo, const double* zd, const double* zo){
-    if(g->rl == NULL) return fabs(fd-fo) <= 1e-6*(1+fabs(fd));
-    double dz = 0, zmax = 0;
-    for(int i = 0; i < g->nz; i++){
-        if(fabs(zd[i]-zo[i]) > dz) dz = fabs(zd[i]-zo[i]);
-        if(fabs(zd[i]) > zmax) zmax = fabs(zd[i]);
+// The objective with the penalties w*v + v^2/(2*rho) of the violations v of the soft constraints
+static double objective_soft(const Gen* g, const double* z){
+    if(g->rl == NULL) return objective(&g->prob, z);
+    double *c = malloc(g->m*sizeof(double)), *lb = malloc(g->m*sizeof(double)), *ub = malloc(g->m*sizeof(double));
+    double f = objective(&g->prob, z);
+    constraints(&g->prob, z, c, lb, ub);
+    for(int i = 0; i < g->m; i++){
+        if(!(g->prob.sense[i] & DAQP_SOFT)) continue;
+        const double v = c[i] > ub[i] ? c[i]-ub[i] : c[i] < lb[i] ? lb[i]-c[i] : 0;
+        const double w = c[i] > ub[i] ? g->wu[i] : g->wl[i], rho = c[i] > ub[i] ? g->ru[i] : g->rl[i];
+        f += w*v + v*v/(2*rho);
     }
-    return dz <= 1e-6*(1+zmax);
+    free(c); free(lb); free(ub);
+    return f;
+}
+
+static double max_violation(const Gen* g, const double* z);
+
+// The solutions agree: in the objective (with soft constraints, including the penalties of the slacks), or zo is
+// better and feasible (the dense reference of an ill-conditioned condensed QP can be suboptimal). fo is checked against zo
+static int agree(const Gen* g, double fd, double fo, const double* zd, const double* zo){
+    const double fzd = g->rl != NULL ? objective_soft(g, zd) : fd, fzo = objective_soft(g, zo);
+    if(fabs(fo-objective(&g->prob, zo)) > 1e-6*(1+fabs(fo))) return 0;
+    return fabs(fzd-fzo) <= 1e-6*(1+fabs(fzd)) || (fzo < fzd && max_violation(g, zo) < 1e-6);
 }
 
 static double max_violation(const Gen* g, const double* z){
@@ -611,7 +627,7 @@ static double max_violation(const Gen* g, const double* z){
 // feasibility, stationarity, and signs and complementarity of lam (which certify
 // the solution of a convex QP without a reference; dense DAQP is unreliable for
 // F_PSD, where the condensed QP is often an LP)
-static int certified(const Gen* g, const double* z, const double* lam){
+static int certified(const Gen* g, const double* z, const double* lam, const double ktol){
     double *c = malloc(g->m*sizeof(double)), *lb = malloc(g->m*sizeof(double)), *ub = malloc(g->m*sizeof(double));
     double comp = 0, scale = 1;
     int sign_ok = 1;
@@ -628,16 +644,16 @@ static int certified(const Gen* g, const double* z, const double* lam){
         }
     }
     free(c); free(lb); free(ub);
-    // (the proximal-point iterations stop at a stationarity of 1e-6 in each
-    // component of z, which the condensed residual sums over the horizon)
-    return sign_ok && comp < 1e-6*scale && max_violation(g, z) < 1e-6 && kkt_residual(g, z, lam) < 1e-4;
+    return sign_ok && comp < 1e-6*scale && max_violation(g, z) < 1e-6 && kkt_residual(g, z, lam) < ktol;
 }
 
 // F_PSD: a solution of the multistage solver is judged by the KKT conditions alone
 // (dense DAQP can return an infeasible point as optimal); a failure only if
 // dense DAQP has found a feasible solution. Returns 0 on a mismatch
 static int psd_ok(const Gen* g, int ed, int eo, const double* zd, const double* zo, const double* lam){
-    if(eo > 0) return certified(g, zo, lam);
+    // (the proximal-point iterations stop at a stationarity of 1e-6 in each
+    // component of z, which the condensed residual sums over the horizon)
+    if(eo > 0) return certified(g, zo, lam, 1e-4);
     return !(ed > 0 && max_violation(g, zd) < 1e-6);
 }
 
@@ -657,6 +673,52 @@ static void ms_solve(DAQPResult* res, DAQPWorkspace* w){
     if(d) for(int i = 0; i < m; i++) if(ws[i] != 0 && ws[i] != res->lam[i]) dual_mismatch++;
     free(ws);
     elim_detected += d == 2;
+}
+
+// fval_bound and rel_subopt refer to the objective of the QP: the input v, at its bound 0 with a large linear term,
+// makes the objective of the LDP much larger than that of the QP
+static int test_bnb_objective(void){
+    enum { N = 20 };
+    double A[1] = {1}, B[2] = {1, 0}, b[1] = {-0.4}, Q[1] = {1}, R[4] = {1e-3, 0, 0, 1}, r[2] = {0, -100};
+    int nxs[N+1], nus[N+1], nbs[N+1], *idxb[N+1];
+    double *As[N+1], *Bs[N+1], *bs[N+1], *Qs[N+1], *Rs[N+1], *rs[N+1], *lb[N+1], *ub[N+1];
+    DAQPMultistage o; memset(&o, 0, sizeof(o));
+    for(int t = 0; t <= N; t++){ // (bounds: the binary input and v, at stage 0 also x_0)
+        nxs[t] = 1; nus[t] = t < N ? 2 : 0; nbs[t] = (t < N ? 2 : 0) + (t == 0);
+        As[t] = A; Bs[t] = B; bs[t] = b; Qs[t] = Q; Rs[t] = R; rs[t] = r;
+        idxb[t] = malloc(3*sizeof(int)); lb[t] = malloc(3*sizeof(double)); ub[t] = malloc(3*sizeof(double));
+        for(int i = 0; i < nbs[t]; i++){ idxb[t][i] = i; lb[t][i] = i == 1 ? -1 : 0; ub[t][i] = i == 0 ? 1 : 0; }
+    }
+    lb[0][2] = ub[0][2] = 1.3;
+    o.N = N; o.nx = nxs; o.nu = nus; o.nb = nbs; o.A = As; o.B = Bs; o.b = bs; o.Q = Qs; o.R = Rs; o.r = rs;
+    o.idxb = idxb; o.lb = lb; o.ub = ub;
+    const int m = daqp_multistage_m(&o);
+    int *sense = calloc(m, sizeof(int));
+    for(int t = 0, c = 0; t < N; c += nbs[t], t++) sense[c] = DAQP_BINARY;
+    o.sense = sense;
+    double *z = malloc(daqp_multistage_nz(&o)*sizeof(double)), f0 = 0, f = 0;
+    int ok = 1;
+    ext_mem = 0;
+    for(int k = 0; k < 3 && ok; k++){
+        DAQPWorkspace w; w.settings = NULL;
+        DAQPResult res; memset(&res, 0, sizeof(res)); res.x = z;
+        if(setup_daqp_multistage(&o, &w) < 0){ ok = 0; break; }
+        w.settings->rel_subopt = k == 1 ? 0.05 : 0;
+        if(k == 2) w.settings->fval_bound = f0 + 0.1;
+        daqp_multistage_solve(&res, &w);
+        free_daqp_multistage(&w);
+        packed = &o;
+        ok = res.exitflag > 0;
+        if(k == 0) f0 = res.fval;
+        else if(k == 1) f = res.fval;
+        else ok = fabs(res.fval - f0) <= 1e-9*(1 + fabs(f0));
+    }
+    ok &= f >= f0 - 1e-9 && f - f0 <= 0.05*fabs(f) + 1e-9;
+    if(!ok) printf("branch and bound with fval_bound or rel_subopt: failed\n");
+    daqp_multistage_pack_free(&o);
+    for(int t = 0; t <= N; t++){ free(idxb[t]); free(lb[t]); free(ub[t]); }
+    free(sense); free(z);
+    return ok;
 }
 
 // Chattering (working sets that alternate): a double integrator whose input saturates at its upper bound for one
@@ -875,10 +937,11 @@ static int test_shift(void){
     return ok && it[1] < it[0];
 }
 
-// Branch and bound with the candidate of the latest solution (DAQP_MULTISTAGE_UPDATE_SHIFT: its inputs one stage
-// earlier): a closed loop of a double integrator with a forward and a backward thruster with a minimum thrust when on
-// (u in {0} U [0.6, 1]: binary d, 0.6 d <= u <= d, a cost on d), disturbed at every 5th step. Against a new setup at every
-// step (no candidate), the objectives must agree, and the candidate's bound must need fewer nodes (it only prunes)
+// Branch and bound with the candidates of the latest solution (its binary assignment, and that one stage later): a closed
+// loop of a double integrator with a forward and a backward thruster with a minimum thrust when on (u in {0} U [0.6, 1]:
+// binary d, 0.6 d <= u <= d, a cost on d), disturbed at every 5th step, updated with DAQP_MULTISTAGE_UPDATE_SHIFT at
+// every other step. Against a new setup at every step (no candidate), the objectives must agree, and the candidates
+// must need fewer nodes, counting those of the candidates themselves
 static int test_bnb_candidate(void){
     enum { N = 30, nx = 2, nu = 4, steps = 30 };
     const double dt = 0.2;
@@ -916,7 +979,7 @@ static int test_bnb_candidate(void){
     for(int k = 0; k < steps && ok; k++){
         DAQPResult res; memset(&res, 0, sizeof(res)); res.x = z;
         for(int i = 0; i < nx; i++) lb[0][nu+i] = ub[0][nu+i] = x[i];
-        daqp_multistage_update(&work, DAQP_MULTISTAGE_UPDATE_SHIFT);
+        daqp_multistage_update(&work, k % 2 ? DAQP_MULTISTAGE_UPDATE_SHIFT : 0); // (the flag does not apply to BnB)
         daqp_multistage_solve(&res, &work);
         const double f = res.fval;
         ok &= res.exitflag > 0;
@@ -934,7 +997,7 @@ static int test_bnb_candidate(void){
     }
     free_daqp_multistage(&work);
     daqp_multistage_pack_free(&o);
-    printf("branch and bound (%d solves): nodes with the candidate of the shifted latest solution %ld, without %ld\n", steps, nodes[0], nodes[1]);
+    printf("branch and bound (%d solves): nodes with the candidates of the latest solution %ld, without %ld\n", steps, nodes[0], nodes[1]);
     for(int t = 0; t <= N; t++){ free(idxb[t]); free(lb[t]); free(ub[t]); free(lg[t]); free(ug[t]); }
     free(sense); free(z); free(zs);
     return ok && nodes[0] < nodes[1];
@@ -1233,11 +1296,18 @@ int main(int argc, char** argv){
     // DAQP either), so only how often it is not is counted
     int infeas = 0, wrong_ocp = 0, wrong_dense = 0, cert = 0, ngain = 0, ngain_det = 0;
 #define SKIP_INFEASIBLE(ed, eo) (g.rl != NULL && !hf ? (infeas++, wrong_dense += (ed) > 0, wrong_ocp += (eo) > 0, 1) : \
-        DENSE_BIN_WRONG(ed))
+        DENSE_BIN_WRONG(ed) || DENSE_FAILED(ed, eo))
     // Dense DAQP's branch and bound can return a binary constraint strictly between its bounds when equalities fix
     // it (a known issue of the dense reference, fixed separately): not compared
     int dense_bin_wrong = 0, nshared = 0, nshared_realloc = 0;
 #define DENSE_BIN_WRONG(ed) ((feat & F_BIN) && (ed) > 0 && !binaries_ok(&g, zd) ? (dense_bin_wrong++, 1) : 0)
+    // Dense DAQP can reach its iteration limit or cycle on an ill-conditioned condensed QP: certified by KKT instead
+    int dense_failed = 0;
+#define DENSE_FAILED(ed, eo) (((ed) == DAQP_EXIT_ITERLIMIT || (ed) == DAQP_EXIT_CYCLE) && (eo) > 0 ? \
+        (dense_failed++, !(feat & F_BIN) && res.soft_slack == 0 && !certified(&g, zo, lam, (feat & F_PSD) ? 1e-4 : KKT_TOL) \
+         ? (ok = 0, printf("test %d: dense DAQP failed (exitflag %d), solution not certified by KKT\n", k, (ed))) : 0, 1) : 0)
+    // (F_EQ_GAIN: the large multipliers of the equalities are accurate to a few digits less)
+#define KKT_TOL ((feat & F_EQ_GAIN) ? 1e-5 : 1e-6)
     srand(argc > 2 ? atoi(argv[2]) : 1);
     for(int k = 0; k < ntests; k++){
         Gen g;
@@ -1255,6 +1325,7 @@ int main(int argc, char** argv){
         if(k%3 == 0) feat |= F_SOFT;
         if(k%12 == 4 || k%12 == 8) feat |= F_PSD; // (without soft constraints and a free x_0)
         if(k%12 == 2 || k%12 == 10) feat |= F_BIN; // (also)
+        if(k%24 == 2 || k%24 == 10) feat |= F_SOFT; // (with binaries)
         if(k%6 == 1 || k%6 == 4) feat |= F_GSPLIT;
         if(k%11 == 6) feat = F_EQ_GAIN; // (alone)
         if(k%8 == 6 && k%3 != 1 && !(feat & F_EQ_GAIN)) feat |= F_SHARED; // (equal dimensions)
@@ -1298,15 +1369,15 @@ int main(int argc, char** argv){
             double kktf = kkt_full(&g, zo, lam, pi);
             free(pi);
             if(feat & F_BIN){ // (no multipliers after branch and bound)
+                const double fo = objective_soft(&g, zo); // (the enumeration is of this objective)
                 ok = agree(&g, fd, res.fval, zd, zo) && viol < 1e-6 && binaries_ok(&g, zo)
-                    && bin_feasible && fabs(fbrute - res.fval) <= 1e-6*(1+fabs(fbrute));
+                    && bin_feasible && fabs(fbrute - fo) <= 1e-6*(1+fabs(fbrute));
                 if(!binaries_ok(&g, zo)) printf("test %d: binary constraints not at a bound\n", k);
-                if(!bin_feasible || fabs(fbrute - res.fval) > 1e-6*(1+fabs(fbrute)))
-                    printf("test %d: branch and bound %.10e, enumeration %.10e (%s)\n", k, res.fval, fbrute, bin_feasible ? "feasible" : "infeasible");
+                if(!bin_feasible || fabs(fbrute - fo) > 1e-6*(1+fabs(fbrute)))
+                    printf("test %d: branch and bound %.10e, enumeration %.10e (%s)\n", k, fo, fbrute, bin_feasible ? "feasible" : "infeasible");
             }
             else{
-                // (F_EQ_GAIN: the large multipliers of the equalities are accurate to a few digits less)
-                const double ktol = (feat & F_EQ_GAIN) ? 1e-5 : 1e-6;
+                const double ktol = KKT_TOL;
                 ok = agree(&g, fd, res.fval, zd, zo) && viol < 1e-6 && kkt < ktol && kktf < ktol;
                 if(kkt >= ktol) printf("test %d: KKT residual of the multipliers %.2e (feat %d)\n", k, kkt, feat);
                 if(kktf >= ktol) printf("test %d: full KKT residual with the costates %.2e (feat %d)\n", k, kktf, feat);
@@ -1428,6 +1499,8 @@ int main(int argc, char** argv){
                 }
                 else if(ed2 > 0 && res.exitflag > 0){
                     int ok2 = agree(&g, fd, res.fval, zd, zo) && max_violation(&g, zo) < 1e-6;
+                    // (an ill-conditioned condensed QP can make the dense reference inaccurate: certify by KKT)
+                    if(!ok2 && res.soft_slack == 0) ok2 = certified(&g, zo, lam, KKT_TOL);
                     if(!ok2){ ok = 0; printf("test %d relaxed: df=%.2e\n", k, fd-res.fval); }
                 }
                 else if((ed2 > 0) != (res.exitflag > 0)){
@@ -1450,6 +1523,8 @@ int main(int argc, char** argv){
                 }
                 else if(ed2 > 0 && res.exitflag > 0){
                     int ok2 = agree(&g, fd, res.fval, zd, zo) && max_violation(&g, zo) < 1e-6;
+                    // (an ill-conditioned condensed QP can make the dense reference inaccurate: certify by KKT)
+                    if(!ok2 && res.soft_slack == 0) ok2 = certified(&g, zo, lam, KKT_TOL);
                     if(!ok2){ ok = 0; printf("test %d equality change: df=%.2e\n", k, fd-res.fval); }
                 }
                 else if((ed2 > 0) != (res.exitflag > 0)){
@@ -1506,6 +1581,7 @@ int main(int argc, char** argv){
     const int soft_ok = test_soft_warm();
     const int shift_ok = test_shift();
     const int bnb_ok = test_bnb_candidate();
+    const int bnbobj_ok = test_bnb_objective();
     const int zero_ok = test_zero_inputs();
     printf("%d/%d passed (%d with optimal solutions compared)\n", ntests-fails, ntests, compared);
     if(infeas > 0)
@@ -1515,10 +1591,11 @@ int main(int argc, char** argv){
     if(dual_mismatch > 0) printf("working-set multipliers changed by daqp_multistage_duals: %d\n", dual_mismatch);
     if(ngain > 0) printf("F_EQ_GAIN: inaccurate elimination detected (and recovered) in %d of %d problems\n", ngain_det, ngain);
     if(dense_bin_wrong > 0) printf("not compared: %d solves where dense branch and bound left a binary between its bounds\n", dense_bin_wrong);
+    if(dense_failed > 0) printf("not compared: %d solves where dense DAQP reached its iteration limit or cycled\n", dense_failed);
     printf("F_SHARED: %d problems, %d with a change of the sharing\n", nshared, nshared_realloc);
     printf("Sensitivities: %d compared with finite differences (%d with other multipliers of dependent constraints), %d skipped (active set changed), %d unavailable\n",
             sens_compared, sens_nonunique, sens_skipped, sens_unavailable);
     if(sens_unavailable > (sens_compared + sens_skipped)/50){ printf("too many unavailable sensitivities\n"); fails++; }
     printf("Smoothed sensitivities: %d compared with the exact ones, %d degenerate, %d unavailable (weighted factorization)\n", smooth_compared, smooth_degenerate, smooth_unavailable);
-    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !zero_ok;
+    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !bnbobj_ok || !zero_ok;
 }
