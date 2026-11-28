@@ -669,27 +669,50 @@ int daqp_update_M(DAQPWorkspace *work, c_float *A){
 }
 
 void daqp_update_v(c_float *f, DAQPWorkspace *work){
+    if(work->v == NULL || f == NULL) return;
+    daqp_form_v(work,f,work->v);
+}
+
+// v <-- R'\f (Rinv inverted)
+void daqp_form_v(DAQPWorkspace *work, const c_float *f, c_float *v){
     int i,j,disp;
     const int n = work->n;
-    if(work->v == NULL || f == NULL) return;
     if(work->Rinv == NULL){// Rinv = I => v = R'\v = f
         if(work->RinvD != NULL)
-            for(i=0;i<n;++i) work->v[i] = f[i]*work->RinvD[i];
+            for(i=0;i<n;++i) v[i] = f[i]*work->RinvD[i];
         else
-            for(i=0;i<n;++i) work->v[i] = f[i];
+            for(i=0;i<n;++i) v[i] = f[i];
         return;
     }
     int stop_id = (work->state & DAQP_STATE_RINV_NORMALIZED) ? work->ms : 0;
     for(j=n-1,disp=DAQP_ARSUM(n);j>=stop_id;j--){
         for(i=n-1;i>j;i--)
-            work->v[i] +=work->Rinv[--disp]*f[j];
-        work->v[j]=work->Rinv[--disp]*f[j];
+            v[i] +=work->Rinv[--disp]*f[j];
+        v[j]=work->Rinv[--disp]*f[j];
     }
     for(;j>=0;j--){// Take into accoutn scaling in Rinv
         c_float col_scaling = f[j]/work->scaling[j];
         for(i=n-1;i>j;i--)
-            work->v[i] +=work->Rinv[--disp]*col_scaling;
-        work->v[j]=work->Rinv[--disp]*col_scaling;
+            v[i] +=work->Rinv[--disp]*col_scaling;
+        v[j]=work->Rinv[--disp]*col_scaling;
+    }
+}
+
+// x <-- -H\f and v <-- R'\f with the Cholesky factor R in Rinv (DAQP_STATE_CHOLESKY_PENDING; f NULL: zero)
+void daqp_cholesky_solve(DAQPWorkspace *work, const c_float *f, c_float *v, c_float *x){
+    int i, j, disp, offset;
+    const int n = work->n;
+    c_float sum;
+    for(i = 0; i < n; i++) v[i] = f != NULL ? f[i] : 0;
+    for(i = 0, disp = 0; i < n; i++){ // (row-wise to traverse R contiguously)
+        const c_float vi = (v[i] *= work->Rinv[disp++]);
+        for(j = i+1; j < n; j++) v[j] -= work->Rinv[disp++]*vi;
+    }
+    for(i = n-1, offset = n*(n+1)/2; i >= 0; i--){
+        sum = -v[i];
+        offset -= n-i;
+        for(j = i+1; j < n; j++) sum -= work->Rinv[offset+j-i]*x[j];
+        x[i] = sum*work->Rinv[offset];
     }
 }
 
@@ -844,20 +867,8 @@ int daqp_check_unconstrained(DAQPWorkspace* work, const int mask){
     if(cholesky){
         // Form v only when checking the candidate: R' v = f, then R x = -v.
         // R is packed upper triangular with reciprocal diagonal entries.
-        c_float* v = work->v != NULL ? work->v : work->xldl;
-        int offset;
-        for(i = 0; i < n; i++) v[i] = work->qp->f != NULL ? work->qp->f[i] : 0;
-        for(i = 0, disp = 0; i < n; i++){ // (row-wise to traverse R contiguously)
-            const c_float vi = (v[i] *= work->Rinv[disp++]);
-            for(j = i+1; j < n; j++) v[j] -= work->Rinv[disp++]*vi;
-        }
-        for(i = n-1, offset = n*(n+1)/2; i >= 0; i--){
-            sum = -v[i];
-            offset -= n-i;
-            for(j = i+1; j < n; j++) sum -= work->Rinv[offset+j-i]*work->x[j];
-            work->x[i] = sum*work->Rinv[offset];
-            if(!isfinite(work->x[i])) feasible = 0;
-        }
+        daqp_cholesky_solve(work, work->qp->f, work->v != NULL ? work->v : work->xldl, work->x);
+        for(i = 0; i < n; i++) if(!isfinite(work->x[i])) feasible = 0;
     }
     else if(work->avi != NULL && !work->avi->is_symmetric){
         // AVI: unconstrained solution is x = -H^{-1} f

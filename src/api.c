@@ -9,6 +9,7 @@
 void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
     int reduced;
     work->outer_iter = 1;
+    work->state &= ~DAQP_STATE_SOLVED;
     // A policy that no longer eliminates takes effect before the solve
     if(DAQP_IS_REDUCED(work) &&
             work->settings->eq_reduction == DAQP_EQ_REDUCTION_OFF &&
@@ -75,12 +76,83 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
         daqp_eq_expand(res,work);
         daqp_eq_restore(work);
     }
+    else if(res->exitflag > 0) work->state |= DAQP_STATE_SOLVED;
     // Add time to result
 #ifdef PROFILING
     res->solve_time = get_time(&timer);
 #else
     res->solve_time = 0;
 #endif
+}
+
+// Derivative of the working set's KKT system with the Hessian of the LDP (H, or H + E after proximal-point iterations)
+static void daqp_sensitivity_ws(DAQPWorkspace *work, const c_float *df, const c_float *dbu, const c_float *dbl,
+        c_float *dx, c_float *dlam){
+    int i, j;
+    const int n = work->n;
+    if(dlam != NULL) for(i = 0; i < work->m; i++) dlam[i] = 0;
+    if(work->state & DAQP_STATE_CHOLESKY_PENDING){ // (unconstrained, Rinv not formed) dx = -H\df
+        daqp_cholesky_solve(work,df,work->zldl,dx);
+        return;
+    }
+    // v = R'\df (in dx) and the right-hand side -d_W, d = S*db + M*v
+    if(df != NULL) daqp_form_v(work,df,dx);
+    else for(j = 0; j < n; j++) dx[j] = 0;
+    for(i = 0; i < work->n_active; i++){
+        const int id = work->WS[i];
+        const c_float *db = DAQP_IS_LOWER(id) ? dbl : dbu;
+        c_float d = db != NULL ? db[id] : 0;
+        if(work->scaling != NULL) d *= work->scaling[id];
+        work->xldl[i] = -(d + daqp_row_dot(work,id,dx));
+    }
+    // u = -M_W'*lam_W (in zldl), dx = Rinv*(u-v)
+    daqp_working_set_sensitivity(work,work->zldl);
+    for(j = 0; j < n; j++) dx[j] = work->zldl[j]-dx[j];
+    daqp_apply_Rinv(work,dx);
+    for(i = 0; dlam != NULL && i < work->n_active; i++){
+        const int id = work->WS[i];
+        dlam[id] = work->xldl[i]*(work->scaling != NULL ? work->scaling[id] : 1);
+    }
+}
+
+// Refinement after proximal-point iterations: iteration limit and relative tolerance
+#define DAQP_SENS_PROX_ITER 100
+#define DAQP_SENS_PROX_TOL 1e-10
+
+// Derivative (dx, dlam) of the latest solution for the perturbation (df, dbu, dbl) of (f, bupper, blower) (NULL: zero)
+int daqp_sensitivity(DAQPWorkspace *work, const c_float *df, const c_float *dbu, const c_float *dbl,
+        c_float *dx, c_float *dlam){
+    int i, k;
+    const int n = work->n;
+    c_float eps, *dfk = work->xold, diff, nrm;
+    if(!(work->state & DAQP_STATE_SOLVED) || work->sing_ind != DAQP_EMPTY_IND) return 0;
+    if(work->bnb != NULL || work->avi != NULL || DAQP_IS_HIERARCHICAL(work)) return 0;
+    if((work->state & DAQP_STATE_RINV_NORMALIZED) && work->scaling == NULL) return 0; // (generated workspace)
+    if(work->n_prox == 0){
+        daqp_sensitivity_ws(work,df,dbu,dbl,dx,dlam);
+        return 1;
+    }
+    // Solved with H + E (proximal-point iterations): the derivative for H is the fixed point of dx <-- sens(df - E dx)
+    if(dfk == NULL) return 0;
+    const int is_lp = work->Rinv == NULL && work->RinvD == NULL;
+    const int *mask = is_lp ? NULL : work->prox_mask;
+    // (an LP scales the weights of soft constraints by eps)
+    for(i = 0; is_lp && i < work->n_active; i++)
+        if(DAQP_IS_SOFT(work->WS[i]) && DAQP_IS_SLACK_FREE(work->WS[i])) return 0;
+    eps = is_lp ? 1 : daqp_get_proximal_regularization(work);
+    for(i = 0; i < n; i++) dfk[i] = df != NULL ? df[i] : 0;
+    for(k = 0; k < DAQP_SENS_PROX_ITER; k++){
+        daqp_sensitivity_ws(work,dfk,dbu,dbl,dx,dlam);
+        for(i = 0, diff = 0, nrm = 1; i < n; i++){
+            if(mask != NULL && !mask[i]) continue;
+            const c_float dxold = ((df != NULL ? df[i] : 0) - dfk[i])/eps;
+            if(fabs(dx[i]-dxold) > diff) diff = fabs(dx[i]-dxold);
+            if(fabs(dx[i]) > nrm) nrm = fabs(dx[i]);
+            dfk[i] = (df != NULL ? df[i] : 0) - eps*dx[i];
+        }
+        if(k > 0 && diff <= DAQP_SENS_PROX_TOL*nrm) return 1;
+    }
+    return 0;
 }
 
 // Setup and solve problem

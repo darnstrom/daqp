@@ -13,6 +13,8 @@ int daqp_update_Rinv(DAQPWorkspace *work, c_float *H, int is_factored);
 c_float daqp_get_proximal_regularization(const DAQPWorkspace *work);
 int daqp_update_M(DAQPWorkspace *work, c_float *A);
 void daqp_update_v(c_float *f, DAQPWorkspace *work);
+void daqp_form_v(DAQPWorkspace *work, const c_float *f, c_float *v);
+void daqp_cholesky_solve(DAQPWorkspace *work, const c_float *f, c_float *v, c_float *x);
 int daqp_update_d(DAQPWorkspace *work, c_float *bupper, c_float *blower);
 int daqp_check_bounds(DAQPWorkspace* work, c_float* bupper, c_float* blower);
 void daqp_normalize_Rinv(DAQPWorkspace *work);

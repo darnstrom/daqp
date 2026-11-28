@@ -99,6 +99,8 @@ With `DAQP_MULTISTAGE_UPDATE_SHIFT`, the working set is shifted one stage along 
 
 If an elimination of equalities turns out inaccurate, the equalities are instead kept in the working set and the problem is re-solved; `daqp_multistage_duals` then returns 2.
 
+Derivatives of the solution with respect to the data are given by `daqp_multistage_sensitivity`, see [Sensitivities]({{ '/start/advanced/sensitivity' | relative_url }}).
+
 ## Semidefinite problems
 If the cost is not strictly convex in the inputs, proximal-point iterations are used, controlled by the [settings]({{ '/parameters/' | relative_url }}#settings) `eps_prox` (negative, the default: when needed; positive: always; zero: never, returning `DAQP_EXIT_NONCONVEX`) and `eta_prox`.
 
