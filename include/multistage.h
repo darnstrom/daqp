@@ -54,7 +54,8 @@ int setup_daqp_multistage(DAQPMultistage *prob, DAQPWorkspace *work);
 // Bytes of memory for setup_daqp_multistage_mem, from the dimensions of prob alone (no data; ns: the largest
 // number of soft constraints). Sized for the worst case (every constraint a candidate for elimination, x_0 free)
 size_t daqp_multistage_memsize(const DAQPMultistage *prob, const int ns);
-// As setup_daqp_multistage, in mem (size bytes): nothing is allocated. work->settings is given, and the arrays
+// As setup_daqp_multistage, in mem (size bytes): nothing is allocated, and the workspace is kept if the factorization
+// fails (DAQP_EXIT_NONCONVEX). work->settings is given, and the arrays
 // of the core workspace for n = daqp_multistage_nvmax(prob) (or daqp_multistage_nv(prob)) and ns soft
 // constraints (lam, lam_star, WS, L, D, xldl, zldl, u, and the soft weights if ns > 0). With binary constraints,
 // also xold (n), and branch and bound is allocated
@@ -76,6 +77,10 @@ int daqp_multistage_duals(DAQPWorkspace *work, c_float *lam, c_float *pi);
 // with dx, dlam and dpi as res->x and daqp_multistage_duals (each may be NULL). Returns 1, or 0 if unavailable
 int daqp_multistage_sensitivity(DAQPWorkspace *work, const c_float tau, const DAQPMultistage *seed,
         c_float *dx, c_float *dlam, c_float *dpi);
+// Instead of a solve: x and lam (as res->x and daqp_multistage_duals) as the solution of the data of the latest update
+// for daqp_multistage_sensitivity (also if its factorization failed); the working set is the constraints with a nonzero
+// multiplier at their bound. Returns 1, or 0 if unavailable (no memory for sensitivities, branch and bound)
+int daqp_multistage_sensitivity_point(DAQPWorkspace *work, const c_float *x, const c_float *lam);
 // Whether DAQP cannot change the value of constraint id (a zero row of M, or a bound on a fixed x_0)
 int daqp_multistage_fixed_row(const DAQPWorkspace *work, const int id);
 void free_daqp_multistage(DAQPWorkspace *work);

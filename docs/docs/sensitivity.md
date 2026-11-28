@@ -37,6 +37,8 @@ Set `prob.sensitivities = 1` before the setup: the memory for sensitivities (abo
 
 Returns 1, or 0 if unavailable: no solution, branch and bound, proximal-point iterations, coupling constraints, or a numerical breakdown (e.g. nearly dependent active constraints). The data must be unchanged since the solve.
 
+A solution from elsewhere (e.g. of an NLP solver) can be differentiated without a solve: after the update with its data, `daqp_multistage_sensitivity_point(&work, x, lam)` takes it (laid out as `res.x` and the multipliers of `daqp_multistage_duals`), with the constraints that have a nonzero multiplier at their bound as working set. This also works if the QP is not convex (e.g. an exact Hessian that is positive definite only on the null space of the active constraints); with `setup_daqp_multistage_mem`, such a setup returns `DAQP_EXIT_NONCONVEX` but keeps the workspace.
+
 ## Adjoint (reverse mode)
 The KKT matrix is symmetric, so the gradient of a scalar loss $$\ell(x)$$ with respect to all of $$f$$ and $$b$$ takes one call, with the seed $$df = -\bar{x}$$ for $$\bar{x} = \partial \ell / \partial x$$ (and $$dbu = dbl = \bar{\lambda}$$ if $$\ell$$ also depends on $$\lambda$$):
 
