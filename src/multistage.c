@@ -2016,6 +2016,8 @@ int setup_daqp_multistage_mem(DAQPMultistage *user, DAQPWorkspace *work, void *m
 int daqp_multistage_update(DAQPWorkspace *work, const int mask){
     DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
     int refactor = mask & DAQP_MULTISTAGE_UPDATE_MATRICES, reset, ws_switch, flag;
+    // daqp_multistage_sensitivity_point marks its working set in sense only (not in WS): rebuild WS from the marks
+    const int point = ow->sens_point;
     ow->pi_valid = ow->lam_valid = ow->sens_valid = ow->sens_point = 0; // Of the previous problem
     ow->bw_from = -1;
     multistage_bind(ow);
@@ -2032,7 +2034,7 @@ int daqp_multistage_update(DAQPWorkspace *work, const int mask){
         multistage_ws_forget(ow);
         memset(ow->bside, 0, ow->m); // (and the binary assignment of branch and bound)
     }
-    ws_switch = multistage_ws_apply(ow);
+    ws_switch = multistage_ws_apply(ow) || point;
     if(ow->ws_cold){ // Only the immutable constraints stay active
         for(int i = 0; i < work->n_active; i++)
             if(multistage_ws_mutable(ow, work->WS[i])) work->sense[work->WS[i]] &= ~DAQP_MULTISTAGE_WS_BITS;
@@ -2359,9 +2361,14 @@ static void multistage_multipliers(DAQPMultistageWork *ow, const int exitflag, c
 
 void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work){
     DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
+    int i;
+    // The working set marked by daqp_multistage_sensitivity_point (in sense only) is formed by an update
+    if(ow->sens_point && ow->fact_ok && (i = daqp_multistage_update(work, 0)) < 0){
+        res->exitflag = i; res->iter = res->nodes = 0; res->soft_slack = 0;
+        return;
+    }
     ow->stau = -1; // (the factorization of the sensitivities is of the latest solve)
     const int infeasible = ow->infeasible || multistage_x0_infeasible(ow);
-    int i;
     if(!ow->fact_ok){ // (kept after a failed factorization at a setup with given memory)
         res->exitflag = DAQP_EXIT_NONCONVEX; res->iter = res->nodes = 0; res->soft_slack = 0;
         ow->sens_valid = ow->sens_point = 0;
