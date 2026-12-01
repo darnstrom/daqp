@@ -915,7 +915,7 @@ int daqp_check_unconstrained(DAQPWorkspace* work, const int mask){
 
 // Set the hierarchy (see DAQPHierarchy), and allocate its buffers (for the
 // workspace) the first time. Returns -1 if they cannot be allocated
-int daqp_set_hierarchy(DAQPWorkspace *work, int* break_points, const int nh){
+int daqp_set_hierarchy(DAQPWorkspace *work, const int* break_points, const int nh){
     if(work->hierarchy == NULL){
         if(nh <= 1) return 0;
         const int n = work->n, m = work->m;

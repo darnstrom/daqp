@@ -21,7 +21,7 @@ void daqp_normalize_Rinv(DAQPWorkspace *work);
 int daqp_normalize_M(DAQPWorkspace *work);
 int daqp_check_unconstrained(DAQPWorkspace* work, const int mask);
 
-int daqp_set_hierarchy(DAQPWorkspace *work, int* break_points, const int nh);
+int daqp_set_hierarchy(DAQPWorkspace *work, const int* break_points, const int nh);
 void free_daqp_hierarchy(DAQPWorkspace *work);
 int daqp_update_avi(DAQPAVI *avi, DAQPProblem *problem, c_float zero_tol);
 void daqp_avi_reset_kkt_cache(DAQPAVI* avi, const int n, const int m);

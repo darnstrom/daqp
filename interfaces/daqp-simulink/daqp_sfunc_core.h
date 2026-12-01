@@ -20,6 +20,7 @@
 typedef struct{
     DAQPProblem qp;     // The problem (its data points to the buffers below)
     c_float *H, *f, *A, *bupper, *blower; // The problem data (owned, written by the caller)
+    int *break_points;  // (owned, copied at creation)
     DAQPResult res;     // The result of the latest solve
     DAQPWorkspace work;
     DAQPSettings settings;

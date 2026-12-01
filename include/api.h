@@ -36,8 +36,8 @@ void daqp_avi(DAQPResult *res, DAQPProblem* problem, DAQPSettings *settings);
 int setup_daqp(DAQPProblem *qp, DAQPWorkspace* work, c_float* setup_time);
 int setup_daqp_main(DAQPProblem *qp, DAQPWorkspace* work, c_float* setup_time, int init_mask);
 int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem* qp, const int init_mask);
-void setup_daqp_hiqp(DAQPWorkspace *work, int* break_points, int nh);
-int setup_daqp_bnb(DAQPWorkspace* work, int* sense, int nb, int ns, int m);
+void setup_daqp_hiqp(DAQPWorkspace *work, const int* break_points, int nh);
+int setup_daqp_bnb(DAQPWorkspace* work, const int* sense, int nb, int ns, int m);
 
 void allocate_daqp_settings(DAQPWorkspace *work);
 void allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns);
@@ -46,8 +46,8 @@ void allocate_daqp_ldp(DAQPWorkspace *work, int n, int m, int ms, int alloc_R, i
 void allocate_daqp_avi(DAQPAVI *avi, int n);
 // Per-constraint soft weights (both return 0 if the build has no support)
 int  daqp_allocate_soft_weights(DAQPWorkspace *work);
-int  daqp_set_soft_weights(DAQPWorkspace *work, c_float *rho_l, c_float *rho_u,
-        c_float *w_l, c_float *w_u);
+int  daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_float *rho_u,
+        const c_float *w_l, const c_float *w_u);
 // Call after writing settings->rho_soft or settings->w_soft on a live workspace.
 void daqp_refresh_soft_weights(DAQPWorkspace *work);
 
@@ -63,7 +63,7 @@ void daqp_extract_result(DAQPResult* res, DAQPWorkspace* work);
 void daqp_eq_expand(DAQPResult* res, DAQPWorkspace* work);
 void daqp_default_settings(DAQPSettings *settings);
 void daqp_minrep(int* is_redundant, c_float* A, c_float* b, int n, int m, int ms);
-int  daqp_first_violating(c_float* x, c_float* A, c_float* bu, c_float* bl, int n, int m, int ms, c_float tol);
+int  daqp_first_violating(const c_float* x, const c_float* A, const c_float* bu, const c_float* bl, int n, int m, int ms, c_float tol);
 
 void daqp_primal_init_active(DAQPProblem* qp, c_float* x);
 void daqp_dual_init_active(DAQPProblem* qp, c_float* lam);

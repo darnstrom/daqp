@@ -375,7 +375,7 @@ void write_float_array(FILE *f, c_float* a, const int N, const char *name){
     }
 }
 
-void write_int_array(FILE *f, int* a, const int N, const char *name){
+void write_int_array(FILE *f, const int* a, const int N, const char *name){
     if(a == NULL)
         fprintf(f, "int* const %s = NULL;\n",name);
         //fprintf(f, "int %s[%d];\n", name, N);

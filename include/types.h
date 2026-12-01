@@ -43,7 +43,7 @@ typedef struct{
     int* sense;
 
     // Hierarchical QP
-    int* break_points;
+    const int* break_points;
     int nh;
     // Extra flags for problem
     int problem_type; // 1 == AVI otherwise QP
@@ -277,7 +277,7 @@ typedef struct{
  */
 typedef struct{
     int nh; // Number of levels
-    int* break_points; // (not owned)
+    const int* break_points; // (not owned)
 
     c_float* M; // Rows of all constraints, simple bounds included (m x n)
     c_float* Mu; // M*u (m)

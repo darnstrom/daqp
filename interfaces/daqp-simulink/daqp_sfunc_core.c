@@ -22,9 +22,9 @@ DAQPSfunc* daqp_sfunc_new(int n, int m, int ms, const int* break_points, int nh,
     s->res.lam = calloc(m+1,sizeof(c_float));
     if(nh > 1){
         qp->nh = nh;
-        qp->break_points = malloc(nh*sizeof(int));
-        if(qp->break_points != NULL)
-            for(i = 0; i < nh; i++) qp->break_points[i] = break_points[i];
+        qp->break_points = s->break_points = malloc(nh*sizeof(int));
+        if(s->break_points != NULL)
+            for(i = 0; i < nh; i++) s->break_points[i] = break_points[i];
     }
     if(qp->H == NULL || qp->f == NULL || qp->A == NULL || qp->bupper == NULL ||
             qp->blower == NULL || qp->sense == NULL || s->sense_prev == NULL ||
@@ -110,7 +110,7 @@ void daqp_sfunc_free(DAQPSfunc* s){
     free(s->bupper);
     free(s->blower);
     free(s->qp.sense);
-    free(s->qp.break_points);
+    free(s->break_points);
     free(s->sense_prev);
     free(s->res.x);
     free(s->res.lam);

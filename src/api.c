@@ -303,11 +303,11 @@ int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem *qp, const int init_mask){
 }
 
 
-void setup_daqp_hiqp(DAQPWorkspace* work, int* break_points, int nh){
+void setup_daqp_hiqp(DAQPWorkspace* work, const int* break_points, int nh){
     if(nh > 1) daqp_set_hierarchy(work,break_points,nh);
 }
 
-int setup_daqp_bnb(DAQPWorkspace* work, int* sense, int nb, int ns, int m){
+int setup_daqp_bnb(DAQPWorkspace* work, const int* sense, int nb, int ns, int m){
     int i, nadded;
     if(nb > work->n) return DAQP_EXIT_OVERDETERMINED_INITIAL;
     if((work->bnb == NULL) && (nb >0)){
@@ -497,8 +497,8 @@ void daqp_refresh_soft_weights(DAQPWorkspace *work){
 // Set the weights of the soft constraints, one entry per constraint of the
 // original problem (NULL leaves that weight untouched). Returns 0 if the
 // weights are unavailable, i.e. if the build has no support for them.
-int daqp_set_soft_weights(DAQPWorkspace *work, c_float *rho_l, c_float *rho_u,
-        c_float *w_l, c_float *w_u){
+int daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_float *rho_u,
+        const c_float *w_l, const c_float *w_u){
     int i;
     if(!daqp_allocate_soft_weights(work)) return 0;
     const int m = work->m;
@@ -730,7 +730,7 @@ void daqp_minrep(int* is_redundant, c_float* A, c_float* b, int n, int m, int ms
 
 
 // Find which constraints the point x first violates
-int daqp_first_violating(c_float* x, c_float* A, c_float* bu, c_float* bl, int n, int m, int ms, c_float tol){
+int daqp_first_violating(const c_float* x, const c_float* A, const c_float* bu, const c_float* bl, int n, int m, int ms, c_float tol){
     int i,j,disp;
     c_float Ax;
     for(i=0; i < ms; i++)
