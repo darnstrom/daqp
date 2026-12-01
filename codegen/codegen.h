@@ -13,6 +13,6 @@ void write_daqp_bnb_h(FILE*  f, DAQPBnB* bnb, const int n, const char* prefix);
 void write_daqp_bnb_src(FILE*  f, DAQPBnB* bnb, const int n, const char* prefix);
 
 void write_float_array(FILE *f, c_float* a, const int N, const char *name);
-void write_int_array(FILE *f, int* a, const int N, const char *name);
+void write_int_array(FILE *f, const int* a, const int N, const char *name);
 
 #endif //ifndef DAQP_CODEGEN_H

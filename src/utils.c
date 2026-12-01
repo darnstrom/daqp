@@ -99,7 +99,7 @@ static c_float daqp_max_abs_diag(const c_float *H, const int n){
     return scale;
 }
 
-static int daqp_update_R(DAQPWorkspace *work, c_float *H,
+static int daqp_update_R(DAQPWorkspace *work, const c_float *H,
         int is_factored, int defer_inverse);
 static int daqp_finish_Rinv(DAQPWorkspace *work, const c_float *H, int is_factored);
 
@@ -149,7 +149,7 @@ int daqp_retry_avi_with_reduced_rho(DAQPWorkspace* work){
 
 // A zero row is infeasible if its bounds cross (unless it is immutable, as in
 // daqp_check_bounds), or if 0 is outside its bounds (unless it is soft or ignored)
-static int daqp_zero_row_infeasible(DAQPWorkspace* work, int i, c_float* bupper, c_float* blower){
+static int daqp_zero_row_infeasible(DAQPWorkspace* work, int i, const c_float* bupper, const c_float* blower){
     const int s = DAQP_ZERO_ROW_SENSE(work->sense[i]);
     if(bupper[i]-blower[i] < -work->settings->primal_tol && !(s & DAQP_IMMUTABLE)) return 1;
     return (bupper[i] < -work->settings->zero_tol || blower[i] > work->settings->zero_tol) &&
@@ -368,11 +368,11 @@ int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     return DAQP_PRESOLVED_FLAG(flag,pq != qp);
 }
 
-int daqp_update_Rinv(DAQPWorkspace *work, c_float* H, int is_factored){
+int daqp_update_Rinv(DAQPWorkspace *work, const c_float* H, int is_factored){
     return daqp_update_R(work,H,is_factored,0);
 }
 
-static int daqp_update_R(DAQPWorkspace *work, c_float* H, int is_factored, int defer_inverse){
+static int daqp_update_R(DAQPWorkspace *work, const c_float* H, int is_factored, int defer_inverse){
     int i, j, k, disp;
     const int n = work->n;
     c_float eps = work->settings->eps_prox;
@@ -628,7 +628,7 @@ static void daqp_rinv_product_block(const c_float* Rinv, const c_float** a,
     }
 }
 
-int daqp_update_M(DAQPWorkspace *work, c_float *A){
+int daqp_update_M(DAQPWorkspace *work, const c_float *A){
     int i,j,k,disp;
     const int n = work->n;
     const int mA = work->m-work->ms;
@@ -673,7 +673,7 @@ int daqp_update_M(DAQPWorkspace *work, c_float *A){
     return daqp_normalize_M(work);
 }
 
-void daqp_update_v(c_float *f, DAQPWorkspace *work){
+void daqp_update_v(const c_float *f, DAQPWorkspace *work){
     if(work->v == NULL || f == NULL) return;
     daqp_form_v(work,f,work->v);
 }
@@ -721,7 +721,7 @@ void daqp_cholesky_solve(DAQPWorkspace *work, const c_float *f, c_float *v, c_fl
     }
 }
 
-int daqp_update_d(DAQPWorkspace *work, c_float *bupper, c_float *blower){
+int daqp_update_d(DAQPWorkspace *work, const c_float *bupper, const c_float *blower){
     /* Compute d  = b+M*v */
     int i,j,disp;
     int do_activate = 0;
@@ -764,7 +764,7 @@ int daqp_update_d(DAQPWorkspace *work, c_float *bupper, c_float *blower){
     return do_activate;
 }
 
-int daqp_check_bounds(DAQPWorkspace* work, c_float* bupper, c_float* blower){
+int daqp_check_bounds(DAQPWorkspace* work, const c_float* bupper, const c_float* blower){
     int do_activate = 0;
 #ifndef DAQP_ASSUME_VALID
     int i;
@@ -915,7 +915,7 @@ int daqp_check_unconstrained(DAQPWorkspace* work, const int mask){
 
 // Set the hierarchy (see DAQPHierarchy), and allocate its buffers (for the
 // workspace) the first time. Returns -1 if they cannot be allocated
-int daqp_set_hierarchy(DAQPWorkspace *work, int* break_points, const int nh){
+int daqp_set_hierarchy(DAQPWorkspace *work, const int* break_points, const int nh){
     if(work->hierarchy == NULL){
         if(nh <= 1) return 0;
         const int n = work->n, m = work->m;
@@ -1108,7 +1108,7 @@ int daqp_lu(c_float* A, int* P, int n) {
     return 0;
 }
 
-void daqp_lu_solve(c_float* LU, int* P, c_float* b, c_float* x, int n) {
+void daqp_lu_solve(c_float* LU, int* P, const c_float* b, c_float* x, int n) {
     // Solve Ly = Pb
     for (int i = 0; i < n; i++) {
         const c_float* LU_i = LU + i*n;

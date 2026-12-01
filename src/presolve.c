@@ -23,6 +23,19 @@
 
 #define DAQP_PRESOLVE_IS_INF(v) ((v) >= DAQP_INF || (v) <= -DAQP_INF)
 
+// The presolved copy owns its A and bounds, which are stored right after it
+// (see daqp_presolve). DAQPProblem only gives read access to the data of a
+// problem, so the presolve changes them through these pointers instead.
+static c_float* presolve_A(DAQPProblem* cp){
+    return (c_float*)(cp+1);
+}
+static c_float* presolve_bupper(DAQPProblem* cp){
+    return presolve_A(cp)+(size_t)(cp->m-cp->ms)*cp->n;
+}
+static c_float* presolve_blower(DAQPProblem* cp){
+    return presolve_bupper(cp)+cp->m;
+}
+
 // Bounds of x_j that hold (only the first ms variables have simple bounds, and
 // soft bounds can be violated)
 static c_float presolve_lower(const DAQPProblem* qp, const int j){
@@ -35,7 +48,7 @@ static c_float presolve_upper(const DAQPProblem* qp, const int j){
 // Tighten the upper (or lower) bound of x_j to v. Returns 1 if it was
 // tightened, 0 if not, and DAQP_EXIT_INFEASIBLE if the bounds cross
 static int presolve_bound(DAQPProblem* qp, const int j, c_float v, const int upper){
-    c_float *bu = qp->bupper+j, *bl = qp->blower+j, tol;
+    c_float *bu = presolve_bupper(qp)+j, *bl = presolve_blower(qp)+j, tol;
     if(j >= qp->ms || (qp->sense[j] & (DAQP_SOFT+DAQP_IMMUTABLE))) return 0;
     if(qp->sense[j] & DAQP_BINARY){ // x_j in {bl, bu}: fix it if one value is cut off
         tol = DAQP_PRESOLVE_FEAS_TOL*(1+fabs(*bu)+fabs(*bl));
@@ -118,7 +131,7 @@ static int presolve_propagate(DAQPProblem* qp, const int r){
 static int presolve_coefficients(DAQPProblem* qp, const DAQPProblem* bq, const int r){
     int j, k, changed = 0;
     const int n = qp->n, id = qp->ms+r;
-    c_float* a = qp->A+(size_t)r*n;
+    c_float* a = presolve_A(qp)+(size_t)r*n;
     const int upper = qp->bupper[id] < DAQP_INF;
     const c_float s = upper ? 1 : -1; // The row is s*a'x <= s*bound
     c_float c, beta, R, v, l, w, tol, d;
@@ -150,8 +163,8 @@ static int presolve_coefficients(DAQPProblem* qp, const DAQPProblem* bq, const i
         if(fabs(c) <= tol) c = 0; // Cancelled up to rounding
         a[k] = s*c/w;
         beta += s*a[k]*l;
-        if(upper) qp->bupper[id] = beta;
-        else qp->blower[id] = -beta;
+        if(upper) presolve_bupper(qp)[id] = beta;
+        else presolve_blower(qp)[id] = -beta;
         changed++;
     }
     return changed;
@@ -191,11 +204,11 @@ DAQPProblem* daqp_presolve(DAQPWorkspace* work, DAQPProblem* qp){
     if(cp == NULL)
         cp = work->bnb->ps_qp = malloc(sizeof(DAQPProblem)+((size_t)mA*n+2*m)*sizeof(c_float));
     *cp = *qp; // H, f and the sense are shared
-    cp->A = (c_float*)(cp+1);
-    cp->bupper = cp->A+(size_t)mA*n;
-    cp->blower = cp->bupper+m;
-    memcpy(cp->A,qp->A,(size_t)mA*n*sizeof(c_float));
-    memcpy(cp->bupper,qp->bupper,m*sizeof(c_float));
-    memcpy(cp->blower,qp->blower,m*sizeof(c_float));
+    cp->A = presolve_A(cp);
+    cp->bupper = presolve_bupper(cp);
+    cp->blower = presolve_blower(cp);
+    memcpy(presolve_A(cp),qp->A,(size_t)mA*n*sizeof(c_float));
+    memcpy(presolve_bupper(cp),qp->bupper,m*sizeof(c_float));
+    memcpy(presolve_blower(cp),qp->blower,m*sizeof(c_float));
     return presolve_problem(cp,qp) > 0 ? cp : qp;
 }

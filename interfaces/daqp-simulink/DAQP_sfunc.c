@@ -344,8 +344,8 @@ static void mdlStart(SimStruct *S)
     }
     for (i = 0; i < m; i++)
     {
-        s->qp.bupper[i] = DAQP_INF;
-        s->qp.blower[i] = -DAQP_INF;
+        s->bupper[i] = DAQP_INF;
+        s->blower[i] = -DAQP_INF;
     }
     ssSetPWorkValue(S, 0, s);
 }
@@ -372,32 +372,32 @@ static void mdlOutputs(SimStruct *S, int_T tid)
         const real_T *H = ssGetInputPortRealSignal(S, IN_H);
         for (i = 0; i < n; i++)
             for (j = 0; j < n; j++)
-                qp->H[i * n + j] = (c_float)H[j * n + i];
+                s->H[i * n + j] = (c_float)H[j * n + i];
         if (mg > 0)
         {
             const real_T *A = ssGetInputPortRealSignal(S, IN_A);
             for (i = 0; i < mg; i++)
                 for (j = 0; j < n; j++)
-                    qp->A[i * n + j] = (c_float)A[j * mg + i];
+                    s->A[i * n + j] = (c_float)A[j * mg + i];
         }
     }
     {
         const real_T *f = ssGetInputPortRealSignal(S, IN_F);
         for (i = 0; i < n; i++)
-            qp->f[i] = (c_float)f[i];
+            s->f[i] = (c_float)f[i];
     }
     // (Unconnected bounds keep their infinite values from mdlStart)
     if (ssGetInputPortConnected(S, IN_LB))
     {
         const real_T *lb = ssGetInputPortRealSignal(S, IN_LB);
         for (i = 0; i < m; i++)
-            qp->blower[i] = (c_float)lb[i];
+            s->blower[i] = (c_float)lb[i];
     }
     if (ssGetInputPortConnected(S, IN_UB))
     {
         const real_T *ub = ssGetInputPortRealSignal(S, IN_UB);
         for (i = 0; i < m; i++)
-            qp->bupper[i] = (c_float)ub[i];
+            s->bupper[i] = (c_float)ub[i];
     }
     if (ssGetInputPortConnected(S, IN_SENSE))
     {

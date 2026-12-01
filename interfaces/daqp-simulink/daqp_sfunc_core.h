@@ -5,8 +5,9 @@
  * (so that it can be tested without MATLAB).
  *
  * Usage: create a solver with daqp_sfunc_new, write the problem data into
- * its qp (H, f, A, bupper, blower, sense, all row-major) before each call to
- * daqp_sfunc_solve, and read the solution from res.
+ * its H, f, A, bupper, blower (all row-major) and qp.sense before each call to
+ * daqp_sfunc_solve, and read the solution from res. (qp points to the data, but
+ * only gives read access to it.)
  */
 #include "api.h"
 #include "utils.h"
@@ -17,7 +18,9 @@
 #define DAQP_SFUNC_WARM_FIXED 2 // As WARM, but H and A are only read at the first solve
 
 typedef struct{
-    DAQPProblem qp;     // The problem data (owned, written by the caller)
+    DAQPProblem qp;     // The problem (its data points to the buffers below)
+    c_float *H, *f, *A, *bupper, *blower; // The problem data (owned, written by the caller)
+    int *break_points;  // (owned, copied at creation)
     DAQPResult res;     // The result of the latest solve
     DAQPWorkspace work;
     DAQPSettings settings;
