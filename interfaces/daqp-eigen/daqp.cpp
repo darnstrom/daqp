@@ -4,6 +4,14 @@
 #include <utility>
 #include <vector>
 
+namespace {
+// The data of an Eigen object, or nullptr if it is empty (what DAQP takes for omitted data)
+template <typename Derived>
+const typename Derived::Scalar* data_or_null(Eigen::PlainObjectBase<Derived> const& x) {
+    return x.size() == 0 ? nullptr : x.data();
+}
+}
+
 
 EigenDAQPResult::EigenDAQPResult()
   : DAQPResult() {
@@ -97,13 +105,14 @@ EigenDAQPResult daqp_solve(Eigen::MatrixXd const& H,
     int ms      = m - A.rows();
     int n_tasks = break_points.size();
 
-    double* H_ptr  = H.size() == 0 ? nullptr : const_cast<double*>(H.data());
-    double* f_ptr  = f.size() == 0 ? nullptr : const_cast<double*>(f.data());
-    double* A_ptr  = A.size() == 0 ? nullptr : const_cast<double*>(A.data());
-    double* bu_ptr = bu.size() == 0 ? nullptr : const_cast<double*>(bu.data());
-    double* bl_ptr = bl.size() == 0 ? nullptr : const_cast<double*>(bl.data());
-    int* sense_ptr = sense.size() == 0 ? nullptr : const_cast<int*>(sense.data());
-    int* bp_ptr    = break_points.size() == 0 ? nullptr : const_cast<int*>(break_points.data());
+    const double* H_ptr  = data_or_null(H);
+    const double* f_ptr  = data_or_null(f);
+    const double* A_ptr  = data_or_null(A);
+    const double* bu_ptr = data_or_null(bu);
+    const double* bl_ptr = data_or_null(bl);
+    // DAQP only writes to sense in daqp_primal/dual_init_active, which are not used here
+    int* sense_ptr = const_cast<int*>(data_or_null(sense));
+    const int* bp_ptr    = data_or_null(break_points);
 
     assert(bu.size() == bl.size());
     assert(ms <= n);
@@ -228,7 +237,7 @@ int DAQP::update_bnb(int const* sense, int n, int m) {
     // Allocate for the largest problem, like the other buffers
     const int n_work = work_.n;
     work_.n = max_variables_;
-    const int status = setup_daqp_bnb(&work_, const_cast<int*>(sense), nb, max_constraints_in_level_, max_constraints_);
+    const int status = setup_daqp_bnb(&work_, sense, nb, max_constraints_in_level_, max_constraints_);
     work_.n = n_work;
     return status;
 }
@@ -251,14 +260,14 @@ int DAQP::update(Eigen::MatrixXd const& H,
     assert(ms <= n);
     assert(n_tasks == 0 || break_points(Eigen::placeholders::last) == m);
 
-    // Get correct pointers (using const_cast because DAQP C API expects non-const pointers but doesn't modify the data)
-    double* H_ptr  = H.size() == 0 ? nullptr : const_cast<double*>(H.data());
-    double* f_ptr  = f.size() == 0 ? nullptr : const_cast<double*>(f.data());
-    double* A_ptr  = A.size() == 0 ? nullptr : const_cast<double*>(A.data());
-    double* bu_ptr = bu.size() == 0 ? nullptr : const_cast<double*>(bu.data());
-    double* bl_ptr = bl.size() == 0 ? nullptr : const_cast<double*>(bl.data());
-    int* sense_ptr = sense.size() == 0 ? nullptr : const_cast<int*>(sense.data());
-    int* bp_ptr    = break_points.size() == 0 ? nullptr : const_cast<int*>(break_points.data());
+    const double* H_ptr  = data_or_null(H);
+    const double* f_ptr  = data_or_null(f);
+    const double* A_ptr  = data_or_null(A);
+    const double* bu_ptr = data_or_null(bu);
+    const double* bl_ptr = data_or_null(bl);
+    // DAQP only writes to sense in daqp_primal/dual_init_active, which are not used here
+    int* sense_ptr = const_cast<int*>(data_or_null(sense));
+    const int* bp_ptr    = data_or_null(break_points);
 
     int resize_status = resize_result(n, m, sense, break_points);
     if (resize_status < 0) return resize_status;
@@ -457,11 +466,6 @@ bool DAQP::set_soft_weights(Eigen::VectorXd const& rho_lower,
     work_.m = m;
     if (!ok) return false;
 
-    auto data_or_null = [](Eigen::VectorXd const& values) {
-        return values.size() == 0
-            ? static_cast<c_float*>(nullptr)
-            : const_cast<c_float*>(values.data());
-    };
     ok = daqp_set_soft_weights(&work_,
         data_or_null(rho_lower), data_or_null(rho_upper),
         data_or_null(w_lower), data_or_null(w_upper)) != 0;
