@@ -34,7 +34,8 @@ static double maxdiff(c_float* a, c_float* b, int n){
 }
 
 // Random QP data in place (fixed H/A if keep_HA)
-static void random_qp(DAQPProblem* qp, int keep_HA, double scale_b){
+static void random_qp(DAQPSfunc* sf, int keep_HA, double scale_b){
+    const DAQPProblem* qp = &sf->qp;
     int n = qp->n, m = qp->m, ms = qp->ms, mg = m-ms;
     if(!keep_HA){
         // H = M'M + I
@@ -43,15 +44,15 @@ static void random_qp(DAQPProblem* qp, int keep_HA, double scale_b){
         for(int i = 0; i < n; i++) for(int j = 0; j < n; j++){
             double s = (i==j);
             for(int k = 0; k < n; k++) s += M[k*n+i]*M[k*n+j];
-            qp->H[i*n+j] = s;
+            sf->H[i*n+j] = s;
         }
         free(M);
-        for(int i = 0; i < mg*n; i++) qp->A[i] = rnd();
+        for(int i = 0; i < mg*n; i++) sf->A[i] = rnd();
     }
-    for(int i = 0; i < n; i++) qp->f[i] = 5*rnd();
+    for(int i = 0; i < n; i++) sf->f[i] = 5*rnd();
     for(int i = 0; i < m; i++){
-        qp->bupper[i] = scale_b*(1+rnd());
-        qp->blower[i] = -scale_b*(1+rnd());
+        sf->bupper[i] = scale_b*(1+rnd());
+        sf->blower[i] = -scale_b*(1+rnd());
     }
 }
 
@@ -63,8 +64,8 @@ static void test_random(int warm_start){
     int iters = 0;
     for(int t = 0; t < T; t++){
         // H/A change every 10 steps (except WARM_FIXED, where they never change)
-        random_qp(&s->qp, warm_start == DAQP_SFUNC_WARM_FIXED ? t > 0 : t % 10 != 0, 0.5);
-        if(t == 15){ s->qp.sense[ms+3] = 5; s->qp.bupper[ms+3] = s->qp.blower[ms+3] = 0.1; }
+        random_qp(s, warm_start == DAQP_SFUNC_WARM_FIXED ? t > 0 : t % 10 != 0, 0.5);
+        if(t == 15){ s->qp.sense[ms+3] = 5; s->bupper[ms+3] = s->blower[ms+3] = 0.1; }
         if(t == 20) s->qp.sense[ms+3] = 0;
         int flag = daqp_sfunc_solve(s);
         int rflag = ref_solve(&s->qp,x,lam,&fval);
@@ -83,11 +84,11 @@ static int test_slow(int warm_start){
     int n = 30, m = 60, ms = 30, T = 40, iters = 0;
     srand(2);
     DAQPSfunc* s = daqp_sfunc_new(n,m,ms,NULL,0,warm_start,1000);
-    random_qp(&s->qp,0,0.3);
+    random_qp(s,0,0.3);
     c_float f0[30], x[30], lam[60], fval;
-    for(int i = 0; i < n; i++) f0[i] = s->qp.f[i];
+    for(int i = 0; i < n; i++) f0[i] = s->f[i];
     for(int t = 0; t < T; t++){
-        for(int i = 0; i < n; i++) s->qp.f[i] = f0[i]*cos(0.05*t);
+        for(int i = 0; i < n; i++) s->f[i] = f0[i]*cos(0.05*t);
         int flag = daqp_sfunc_solve(s);
         int rflag = ref_solve(&s->qp,x,lam,&fval);
         iters += s->res.iter;
@@ -109,17 +110,17 @@ static void test_hierarchical(int warm_start){
     int T = sizeof(rhs)/sizeof(rhs[0]);
     DAQPSfunc* s = daqp_sfunc_new(n,m,ms,bp,4,warm_start,1000);
     for(int t = 0; t < T; t++){
-        for(int i = 0; i < n*n; i++) s->qp.H[i] = (i%(n+1)==0);
-        for(int i = 0; i < n; i++) s->qp.f[i] = 0;
-        for(int i = 0; i < 27; i++) s->qp.A[i] = A[i];
-        for(int i = 0; i < m; i++){ s->qp.blower[i] = lb[i]; s->qp.bupper[i] = ub[i]; s->qp.sense[i] = i >= 9 ? 5 : 0; }
-        s->qp.blower[9] = s->qp.bupper[9] = rhs[t];
+        for(int i = 0; i < n*n; i++) s->H[i] = (i%(n+1)==0);
+        for(int i = 0; i < n; i++) s->f[i] = 0;
+        for(int i = 0; i < 27; i++) s->A[i] = A[i];
+        for(int i = 0; i < m; i++){ s->blower[i] = lb[i]; s->bupper[i] = ub[i]; s->qp.sense[i] = i >= 9 ? 5 : 0; }
+        s->blower[9] = s->bupper[9] = rhs[t];
         daqp_sfunc_solve(s);
         // Reference: fresh solver
         DAQPSfunc* r = daqp_sfunc_new(n,m,ms,bp,4,DAQP_SFUNC_COLD,1000);
-        for(int i = 0; i < n*n; i++) r->qp.H[i] = s->qp.H[i];
-        for(int i = 0; i < 27; i++) r->qp.A[i] = A[i];
-        for(int i = 0; i < m; i++){ r->qp.blower[i] = s->qp.blower[i]; r->qp.bupper[i] = s->qp.bupper[i]; r->qp.sense[i] = s->qp.sense[i]; }
+        for(int i = 0; i < n*n; i++) r->H[i] = s->H[i];
+        for(int i = 0; i < 27; i++) r->A[i] = A[i];
+        for(int i = 0; i < m; i++){ r->blower[i] = s->blower[i]; r->bupper[i] = s->bupper[i]; r->qp.sense[i] = s->qp.sense[i]; }
         daqp_sfunc_solve(r);
         double Ax[3];
         for(int k = 0; k < 3; k++){ Ax[k] = 0; for(int j = 0; j < n; j++) Ax[k] += A[k*n+j]*s->res.x[j]; }
@@ -138,12 +139,12 @@ static void test_misc(int warm_start){
     int n = 3, m = 4, ms = 3;
     DAQPSfunc* s = daqp_sfunc_new(n,m,ms,NULL,0,warm_start,1000);
     for(int t = 0; t < 6; t++){
-        for(int i = 0; i < 9; i++) s->qp.H[i] = (i%4 == 0) ? 2 : 0;
-        for(int i = 0; i < 3; i++) s->qp.A[i] = 1;
-        for(int i = 0; i < n; i++) s->qp.f[i] = -4+i;
-        for(int i = 0; i < m; i++){ s->qp.bupper[i] = 1; s->qp.blower[i] = -1; s->qp.sense[i] = 0; }
-        s->qp.bupper[3] = 1; s->qp.blower[3] = -INFINITY; // x1+x2+x3 <= 1
-        if(t == 2 || t == 3){ s->qp.blower[3] = 3.5; s->qp.bupper[3] = 5; } // infeasible with |x| <= 1
+        for(int i = 0; i < 9; i++) s->H[i] = (i%4 == 0) ? 2 : 0;
+        for(int i = 0; i < 3; i++) s->A[i] = 1;
+        for(int i = 0; i < n; i++) s->f[i] = -4+i;
+        for(int i = 0; i < m; i++){ s->bupper[i] = 1; s->blower[i] = -1; s->qp.sense[i] = 0; }
+        s->bupper[3] = 1; s->blower[3] = -INFINITY; // x1+x2+x3 <= 1
+        if(t == 2 || t == 3){ s->blower[3] = 3.5; s->bupper[3] = 5; } // infeasible with |x| <= 1
         if(t == 3) s->qp.sense[3] = 8; // ... unless soft
         int flag = daqp_sfunc_solve(s);
         c_float x[3], lam[4], fval;
@@ -157,8 +158,8 @@ static void test_misc(int warm_start){
     // No constraints: a dummy bound that is infinite
     s = daqp_sfunc_new(2,1,1,NULL,0,warm_start,1000);
     for(int t = 0; t < 3; t++){
-        s->qp.H[0] = 1; s->qp.H[3] = 2; s->qp.f[0] = 1+t; s->qp.f[1] = -2;
-        s->qp.bupper[0] = INFINITY; s->qp.blower[0] = -INFINITY;
+        s->H[0] = 1; s->H[3] = 2; s->f[0] = 1+t; s->f[1] = -2;
+        s->bupper[0] = INFINITY; s->blower[0] = -INFINITY;
         int flag = daqp_sfunc_solve(s);
         CHECK(flag == 1 && fabs(s->res.x[0]+1+t) < 1e-9 && fabs(s->res.x[1]-1) < 1e-9,
                 "unconstrained ws=%d t=%d flag %d x [%g %g]", warm_start, t, flag, s->res.x[0], s->res.x[1]);
