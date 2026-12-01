@@ -33,12 +33,12 @@ typedef struct{
     int m;
     int ms;
 
-    c_float* H;
-    c_float* f;
+    const c_float* H;
+    const c_float* f;
 
-    c_float* A;
-    c_float* bupper;
-    c_float* blower;
+    const c_float* A;
+    const c_float* bupper;
+    const c_float* blower;
 
     int* sense;
 
