@@ -698,6 +698,18 @@ class TestSemiProximal(unittest.TestCase):
 
         self.assertLess(exitflag, 0)
 
+    def test_inconsistent_exact_dependency_is_infeasible(self):
+        """Inconsistent, exactly dependent equalities are reported as infeasible."""
+        # x1 = 1 as a simple bound and x1 = 2 as a general constraint
+        A = np.array([[1.0, 0.0]], dtype=c_double)
+        bupper = np.array([1.0, 1e30, 2.0], dtype=c_double)
+        blower = np.array([1.0, -1e30, 2.0], dtype=c_double)
+        sense = np.array([5, 0, 5], dtype=c_int)
+        for eq_reduction in (daqp.EQ_REDUCTION_AUTO, daqp.EQ_REDUCTION_OFF):
+            _, _, exitflag, _ = daqp.solve(None, None, A, bupper, blower, sense,
+                                           eq_reduction=eq_reduction)
+            self.assertEqual(exitflag, -1)
+
     def test_soft_weights_with_eliminated_equalities(self):
         """Weights set before the first solve, while the equality-reduced
         problem is in the workspace, have one entry per original constraint."""

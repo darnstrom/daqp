@@ -590,6 +590,22 @@ int daqp_drop_singular_last(DAQPWorkspace *work){
     return id;
 }
 
+// Whether the singular direction p (in lam_star) is an exact dependency among immutable
+// constraints: ||M_W'p|| <= zero_tol*||p||_1
+int daqp_exact_dependency(DAQPWorkspace *work){
+    int i;
+    c_float p1 = 0, rmax = 0;
+    c_float *r = work->zldl;
+    for(i = 0; i < work->n_active; i++)
+        if(!DAQP_IS_IMMUTABLE(work->WS[i]) && work->lam_star[i] != 0) return 0;
+    work->reuse_ind = 0; // zldl is scratch
+    for(i = 0; i < work->n; i++) r[i] = 0;
+    daqp_sub_working_set_rows(work, work->lam_star, r);
+    for(i = 0; i < work->n; i++) if(r[i] > rmax || -r[i] > rmax) rmax = r[i] > 0 ? r[i] : -r[i];
+    for(i = 0; i < work->n_active; i++) p1 += work->lam_star[i] < 0 ? -work->lam_star[i] : work->lam_star[i];
+    return rmax <= work->settings->zero_tol*p1;
+}
+
 // Whether the other constraints of a singular working set imply the last one: the bounds are
 // consistent along the dependency, and no mutable constraint can leave along it (as in
 // daqp_remove_blocking), so that the dependency would otherwise certify infeasibility
@@ -621,11 +637,14 @@ int daqp_activate_constraints(DAQPWorkspace *work){
         }
         daqp_activate_constraint(work,i);
         if(work->sing_ind != DAQP_EMPTY_IND){
-            //  The new equality is linearly dependent on the active equalities
-            // Dependency might only be numerical => keep as mutable constraint
+            // The new equality is linearly dependent on the active equalities. If it is not implied,
+            // an exact dependency certifies infeasibility (a numerical one might not)
             const int implied = daqp_implied_last(work);
+            const int infeasible = !implied && daqp_exact_dependency(work);
             daqp_drop_singular_last(work);
-            if(!implied) exitflag = DAQP_EXIT_OVERDETERMINED_INITIAL;
+            if(infeasible) exitflag = DAQP_EXIT_INFEASIBLE;
+            else if(!implied && exitflag != DAQP_EXIT_INFEASIBLE)
+                exitflag = DAQP_EXIT_OVERDETERMINED_INITIAL;
         }
     }
 
