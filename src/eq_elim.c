@@ -1017,6 +1017,24 @@ static void eq_rhs_f(DAQPEqElim* eq, const DAQPProblem* qp){
  * warm, the responses to b_E and f are used if few equalities have a nonzero
  * right-hand side (as in MPC, where only the initial state enters b_E).
  */
+// Whether constraint id is an exact linear combination of the eliminated
+// equalities, i.e., the residual of its normalized row against them (by the
+// QR) is below zero_tol
+static int eq_exact_dependency(const DAQPEqElim* eq, const DAQPProblem* qp, const int id,
+        const c_float zero_tol, c_float* col){
+    int i, q;
+    const int n = eq->n, ms = eq->ms;
+    c_float nrm = 0, res = 0;
+    for(i = 0; i < n; i++){
+        col[i] = (id < ms) ? (i == id) : qp->A[(size_t)(id-ms)*n+i];
+        if(eq->metric) col[i] *= eq->dsq[i];
+        nrm += col[i]*col[i];
+    }
+    for(q = 0; q < eq->neq; q++) eq_reflect(eq->V+(size_t)q*n,eq->tau[q],q,n,col);
+    for(i = eq->neq; i < n; i++) res += col[i]*col[i];
+    return res <= zero_tol*zero_tol*nrm;
+}
+
 static int eq_reduce_rhs(DAQPWorkspace* work, DAQPProblem* qp, const int warm){
     DAQPEqElim* eq = work->eq;
     const int n = eq->n, ms = eq->ms, neq = eq->neq, nz = eq->nz, mr = eq->mr;
@@ -1098,9 +1116,12 @@ static int eq_reduce_rhs(DAQPWorkspace* work, DAQPProblem* qp, const int warm){
                 ((work->sense[id] & DAQP_BINARY) &&
                  qp->bupper[id]-val > primal_tol && val-qp->blower[id] > primal_tol)){
             // An inconsistent dependent equality is reported the same way as
-            // when it is detected while forming the working set
-            return eq_is_candidate(work,qp,id) ? DAQP_EXIT_OVERDETERMINED_INITIAL
-                : DAQP_EXIT_INFEASIBLE;
+            // when it is detected while forming the working set: infeasible if
+            // the dependency is exact, otherwise overdetermined
+            if(eq_is_candidate(work,qp,id) &&
+                    !eq_exact_dependency(eq,qp,id,work->settings->zero_tol,y))
+                return DAQP_EXIT_OVERDETERMINED_INITIAL;
+            return DAQP_EXIT_INFEASIBLE;
         }
     }
     return 1;

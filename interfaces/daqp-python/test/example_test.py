@@ -692,11 +692,11 @@ class TestSemiProximal(unittest.TestCase):
         bounds = np.array([1.0, 3.0], dtype=c_double)
         sense = np.array([5, 5], dtype=c_int)
 
-        _, _, exitflag, _ = daqp.solve(
-            H, f, A, bounds, bounds, sense
-        )
-
-        self.assertLess(exitflag, 0)
+        for eq_reduction in (daqp.EQ_REDUCTION_ON, daqp.EQ_REDUCTION_OFF):
+            _, _, exitflag, _ = daqp.solve(
+                H, f, A, bounds, bounds, sense, eq_reduction=eq_reduction
+            )
+            self.assertEqual(exitflag, -1)
 
     def test_inconsistent_exact_dependency_is_infeasible(self):
         """Inconsistent, exactly dependent equalities are reported as infeasible."""

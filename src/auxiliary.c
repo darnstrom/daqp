@@ -590,8 +590,8 @@ int daqp_drop_singular_last(DAQPWorkspace *work){
     return id;
 }
 
-// Whether the singular direction p (in lam_star) is an exact dependency among immutable
-// constraints: ||M_W'p|| <= zero_tol*||p||_1
+// Whether the singular direction p (in lam_star) is an exact dependency
+// among immutable constraints, i.e., ||M_W'p|| <= zero_tol*||p||_1
 int daqp_exact_dependency(DAQPWorkspace *work){
     int i;
     c_float p1 = 0, rmax = 0;
@@ -637,8 +637,9 @@ int daqp_activate_constraints(DAQPWorkspace *work){
         }
         daqp_activate_constraint(work,i);
         if(work->sing_ind != DAQP_EMPTY_IND){
-            // The new equality is linearly dependent on the active equalities. If it is not implied,
-            // an exact dependency certifies infeasibility (a numerical one might not)
+            // The new equality is linearly dependent on the active equalities.
+            // If it is not implied by them, an exact dependency certifies
+            // infeasibility (a numerical one might not)
             const int implied = daqp_implied_last(work);
             const int infeasible = !implied && daqp_exact_dependency(work);
             daqp_drop_singular_last(work);
