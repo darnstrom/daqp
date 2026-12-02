@@ -51,6 +51,7 @@ void daqp_compute_Mu(DAQPWorkspace *work);
 int daqp_add_infeasible(DAQPWorkspace *work);
 int daqp_remove_blocking(DAQPWorkspace *work);
 int daqp_implied_last(DAQPWorkspace *work);
+int daqp_exact_dependency(DAQPWorkspace *work);
 void daqp_compute_CSP(DAQPWorkspace *work);
 void daqp_refine_active(DAQPWorkspace *work);
 void daqp_refine_primal(DAQPWorkspace *work);

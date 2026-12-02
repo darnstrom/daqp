@@ -188,7 +188,7 @@ int main() {
             for (int j = 0; j < 8; ++j) assert(std::fabs(r.x[j] - s.x[j]) < 1e-9);
             assert(p.stationarity(r.x.data(), r.lam.data()) < 1e-9);
         }
-        else assert(r.res.exitflag == DAQP_EXIT_OVERDETERMINED_INITIAL);
+        else assert(r.res.exitflag == DAQP_EXIT_INFEASIBLE);
     }
 
     // A soft constraint that the equalities determine (all of them for neq ==
