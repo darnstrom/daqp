@@ -194,7 +194,8 @@ creates an empty optimization model `d`.
 The following functions acts on such models:
 
 * `setup(d,H,f,A,bupper,blower,sense;primal_start, dual_start)`: setup a problem (see `DAQPBase.quadprog` or DAQPBase.avi for details)
-* `solve(d)`: solve a populated model
+* `solve(d)`: solve a populated model and return a copy of the primal solution
+* `solve!(d)`: solve a populated model and return its internal solution buffer
 * `update(d,H,f,A,bupper,blower,sense)`: update an existing model. Omitting
   `sense` reuses the previous state; supplying it overrides the warm start.
 * `dict = DAQPBase.settings(d)`: return a Dictionary with the current settings for the model `d`
@@ -291,8 +292,16 @@ function setup(daqp::DAQPBase.Model, H::Union{Matrix{Cdouble},Cholesky},f::Vecto
         primal_start,dual_start,init_mask)
 end
 
-function solve(daqp::DAQPBase.Model;setup_time=0.0)
-    if(!daqp.has_model) return  zeros(0), NaN, -10, [] end
+"""
+    solve!(daqp::DAQPBase.Model; setup_time=0.0)
+
+Solve a populated model using its preallocated output buffers. The returned
+primal solution and `info.x` alias `daqp.x`, while `info.λ` aliases `daqp.λ`.
+Their contents may be overwritten by a subsequent call to [`solve!`](@ref) or
+[`solve`](@ref) on the same model; use `copy` to retain them.
+"""
+function solve!(daqp::DAQPBase.Model;setup_time=0.0)
+    daqp.has_model || throw(ArgumentError("model has not been set up"))
     result_ptr= Ref(DAQPResult(daqp.x,daqp.λ));
 
     ccall((:daqp_solve, DAQPBase.libdaqp), Nothing,
@@ -300,14 +309,20 @@ function solve(daqp::DAQPBase.Model;setup_time=0.0)
           result_ptr,daqp.work)
     daqp.has_solved = true
 
-    result = unsafe_load(Base.unsafe_convert(Ptr{DAQPResult}, result_ptr))
+    result = result_ptr[]
     info = (x = daqp.x, λ=daqp.λ, fval=result.fval,
             exitflag=result.exitflag,
             status = DAQPBase.flag2status[result.exitflag],
             solve_time = result.solve_time,
             setup_time = setup_time,
             iterations= result.iter, nodes = result.nodes)
-    return copy(daqp.x),result.fval,result.exitflag,info
+    return daqp.x,result.fval,result.exitflag,info
+end
+
+function solve(daqp::DAQPBase.Model;setup_time=0.0)
+    if(!daqp.has_model) return  zeros(0), NaN, -10, [] end
+    x, fval, exitflag, info = solve!(daqp;setup_time)
+    return copy(x),fval,exitflag,info
 end
 
 

@@ -5,6 +5,8 @@ using DAQP_jll
 include(joinpath(dirname(@__FILE__), "utils.jl"))
 global templib
 
+solve_allocations(d) = @allocated DAQPBase.solve!(d)
+
 # Use local libdaqp if available
 _libdaqp = joinpath(pkgdir(DAQPBase),"libdaqp."*Libc.Libdl.dlext)
 if isfile(_libdaqp)
@@ -448,12 +450,22 @@ end
 
 @testset "Model interface" begin
     # Setup model and solve problem
+    @test_throws ArgumentError solve!(DAQPBase.Model())
     d = DAQPBase.Model()
     xref,H,f,A,bupper,blower,sense = generate_test_QP(n,m,ms,nAct,kappa)
     setup(d,H,f,A,bupper,blower,sense)
     x,fval,exitflag,info = solve(d)
     @test norm(xref-x) < tol
     @test norm(H*x+[I(n)[1:ms,:];A]'*info.λ+f) < tol
+    @test x !== d.x
+
+    x_borrowed,fval_borrowed,exitflag_borrowed,info_borrowed = solve!(d)
+    @test x_borrowed === d.x === info_borrowed.x
+    @test info_borrowed.λ === d.λ
+    @test norm(xref-x_borrowed) < tol
+    @test fval_borrowed ≈ fval
+    @test exitflag_borrowed == exitflag
+    @test solve_allocations(d) == 0
 
     # Test access settings
     s = settings(d)

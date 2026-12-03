@@ -25,6 +25,7 @@ export linprog
 
 export setup
 export solve
+export solve!
 export update
 export settings
 export soft_weights
