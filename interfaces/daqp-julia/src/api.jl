@@ -72,7 +72,7 @@ function quadprog(qpj::QPj;settings=nothing)
     ptr_settings = settings isa DAQPSettings ? Ref(settings) : Ptr{DAQPBase.DAQPSettings}(C_NULL)
 
 
-    ccall((:daqp_quadprog, DAQPBase.libdaqp), Nothing,
+    ccall((:daqp_quadprog, libdaqp), Nothing,
           (Ref{DAQPBase.DAQPResult},Ref{DAQPBase.QPc},Ref{DAQPBase.DAQPSettings}),
           result,Ref(qp),ptr_settings)
 
@@ -215,7 +215,7 @@ mutable struct Model
         work = Libc.calloc(1,sizeof(DAQPBase.Workspace))
         daqp= new(Ptr{DAQPBase.Workspace}(work))
         daqp.qpc_ptr = Libc.calloc(1,sizeof(DAQPBase.QPc))
-        ccall((:allocate_daqp_settings,DAQPBase.libdaqp),Nothing,(Ptr{DAQPBase.Workspace},),work)
+        ccall((:allocate_daqp_settings,libdaqp),Nothing,(Ptr{DAQPBase.Workspace},),work)
         finalizer(DAQPBase.delete!, daqp)
         daqp.has_model=false
         daqp.has_solved=false
@@ -226,8 +226,8 @@ end
 
 function delete!(daqp::DAQPBase.Model)
     if(daqp.work != C_NULL)
-        ccall((:free_daqp_workspace,DAQPBase.libdaqp),Nothing,(Ptr{DAQPBase.Workspace},),daqp.work)
-        ccall((:free_daqp_ldp,DAQPBase.libdaqp),Nothing,(Ptr{DAQPBase.Workspace},),daqp.work)
+        ccall((:free_daqp_workspace,libdaqp),Nothing,(Ptr{DAQPBase.Workspace},),daqp.work)
+        ccall((:free_daqp_ldp,libdaqp),Nothing,(Ptr{DAQPBase.Workspace},),daqp.work)
         Libc.free(daqp.work);
         daqp.work = C_NULL
         Libc.free(daqp.qpc_ptr);
@@ -248,10 +248,10 @@ function setup(daqp::DAQPBase.Model, qp::DAQPBase.QPj;primal_start::Vector{Cdoub
 
     # Set starting AS if dual or primal iterate provided
     if !isempty(dual_start)
-        ccall((:daqp_dual_init_active,DAQPBase.libdaqp),Nothing,
+        ccall((:daqp_dual_init_active,libdaqp),Nothing,
               (Ptr{DAQPBase.QPc},Ptr{Cdouble}),daqp.qpc_ptr,dual_start)
     elseif !isempty(primal_start)
-        ccall((:daqp_primal_init_active,DAQPBase.libdaqp),Nothing,
+        ccall((:daqp_primal_init_active,libdaqp),Nothing,
               (Ptr{DAQPBase.QPc},Ptr{Cdouble}),daqp.qpc_ptr,primal_start)
     end
 
@@ -262,19 +262,19 @@ function setup(daqp::DAQPBase.Model, qp::DAQPBase.QPj;primal_start::Vector{Cdoub
     end
 
     # Handle AVI with other setup
-    exitflag = ccall((:setup_daqp_main,DAQPBase.libdaqp),Cint,
+    exitflag = ccall((:setup_daqp_main,libdaqp),Cint,
         (Ptr{DAQPBase.QPc}, Ptr{DAQPBase.Workspace}, Ptr{Cdouble},Cint),
         daqp.qpc_ptr, daqp.work, setup_time, Cint(init_mask))
     if(exitflag < 0)
         # XXX: if setup fails DAQP currently clears settings
-        ccall((:allocate_daqp_settings,DAQPBase.libdaqp),Nothing,(Ptr{DAQPBase.Workspace},),daqp.work)
+        ccall((:allocate_daqp_settings,libdaqp),Nothing,(Ptr{DAQPBase.Workspace},),daqp.work)
         settings(daqp,old_settings)
     else
         daqp.has_model = true
         daqp.x = Vector{Float64}(undef, qp.n)
         daqp.λ = Vector{Float64}(undef, qp.m)
         if !isempty(primal_start)
-            ccall((:daqp_set_primal_start,DAQPBase.libdaqp),Nothing,(Ptr{DAQPBase.Workspace},Ptr{Cdouble}),
+            ccall((:daqp_set_primal_start,libdaqp),Nothing,(Ptr{DAQPBase.Workspace},Ptr{Cdouble}),
                   daqp.work,primal_start)
         end
     end
@@ -304,7 +304,7 @@ function solve!(daqp::DAQPBase.Model;setup_time=0.0)
     daqp.has_model || throw(ArgumentError("model has not been set up"))
     result_ptr= Ref(DAQPResult(daqp.x,daqp.λ));
 
-    ccall((:daqp_solve, DAQPBase.libdaqp), Nothing,
+    ccall((:daqp_solve, libdaqp), Nothing,
           (Ref{DAQPBase.DAQPResult},Ref{DAQPBase.Workspace}),
           result_ptr,daqp.work)
     daqp.has_solved = true
@@ -342,7 +342,7 @@ function settings(p::Ptr{DAQPBase.Workspace}, new_settings::DAQPBase.DAQPSetting
         unsafe_store!(workspace.settings,new_settings)
         if old_settings.rho_soft != new_settings.rho_soft ||
                 old_settings.w_soft != new_settings.w_soft
-            ccall((:daqp_refresh_soft_weights,DAQPBase.libdaqp),Cvoid,
+            ccall((:daqp_refresh_soft_weights,libdaqp),Cvoid,
                   (Ptr{DAQPBase.Workspace},),p)
         end
     end
@@ -413,7 +413,7 @@ function update(daqp::DAQPBase.Model, H,f,A,bupper,blower,sense=nothing,break_po
     daqp.qpc = QPc(daqp.qpj);
     unsafe_store!(daqp.qpc_ptr, daqp.qpc)
 
-    exitflag = ccall((:daqp_update_ldp,DAQPBase.libdaqp),Cint,(Cint,Ptr{DAQPBase.Workspace},Ptr{DAQPBase.QPc}),
+    exitflag = ccall((:daqp_update_ldp,libdaqp),Cint,(Cint,Ptr{DAQPBase.Workspace},Ptr{DAQPBase.QPc}),
                      update_mask, daqp.work, daqp.qpc_ptr);
 end
 
@@ -440,7 +440,7 @@ function soft_weights(d::DAQPBase.Model; rho_l=nothing, rho_u=nothing,
     rl, ru = arg(rho_l, "rho_l"), arg(rho_u, "rho_u")
     wl, wu = arg(w_l, "w_l"), arg(w_u, "w_u")
     ok = GC.@preserve rl ru wl wu ccall(
-        (:daqp_set_soft_weights,DAQPBase.libdaqp),Cint,
+        (:daqp_set_soft_weights,libdaqp),Cint,
         (Ptr{DAQPBase.Workspace},Ptr{Cdouble},Ptr{Cdouble},Ptr{Cdouble},Ptr{Cdouble}),
         d.work, isnothing(rl) ? C_NULL : rl, isnothing(ru) ? C_NULL : ru,
         isnothing(wl) ? C_NULL : wl, isnothing(wu) ? C_NULL : wu)
@@ -548,7 +548,7 @@ function isfeasible(p::Ptr{DAQPBase.Workspace}, m=nothing, ms=nothing ;validate=
     !isnothing(m)  && unsafe_store!(Ptr{Cint}(p+fieldoffset(DAQPBase.Workspace,3)),m)
     !isnothing(ms) && unsafe_store!(Ptr{Cint}(p+fieldoffset(DAQPBase.Workspace,4)),ms)
 
-    exitflag =ccall((:daqp_ldp,DAQPBase.libdaqp), Int32, (Ptr{Cvoid},),p);
+    exitflag =ccall((:daqp_ldp,libdaqp), Int32, (Ptr{Cvoid},),p);
 
     if(validate && exitflag == -1)
         daqp_ws = unsafe_load(Ptr{DAQPBase.Workspace}(p))
