@@ -30,8 +30,8 @@ int daqp_ldp(DAQPWorkspace *work){
             // Check dual feasibility of CSP
             if(!daqp_remove_blocking(work)){ //lam_star >= 0 (i.e., dual feasible)
                 daqp_compute_primal_and_fval(work);
-                // fval termination criterion
-                if(work->fval > fval_bound){
+                // Infeasibility: fval termination criterion, or the simple bounds (Farkas)
+                if(work->fval > fval_bound || (work->bnb == NULL && daqp_box_farkas(work, work->u, 0))){
                     exitflag = DAQP_EXIT_INFEASIBLE;
                     break;
                 }

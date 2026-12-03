@@ -590,9 +590,49 @@ int daqp_drop_singular_last(DAQPWorkspace *work){
     return id;
 }
 
-// Whether the singular direction p (in lam_star) is an exact dependency
-// among immutable constraints, i.e., ||M_W'p|| <= zero_tol*||p||_1
-int daqp_exact_dependency(DAQPWorkspace *work){
+// Whether the multipliers y = lam_star of the working set, with u = -M_W'y, certify infeasibility in
+// feasibility mode (H = NULL, f = NULL, not multistage), Farkas: every feasible x has q'x <= y'd
+// (= for equalities), with q the combination of the general constraints, which no x in the box
+// of the (hard) simple bounds satisfies
+int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const int equality){
+    int i, j, id;
+    const int n = work->n, ms = work->ms;
+    c_float yd = 0, tol = 0, qmin = 0, qmax = 0, qzero = 0, q, y;
+    if(ms == 0 || work->Rinv != NULL || work->RinvD != NULL || work->v != NULL || work->Mop != NULL) return 0;
+    for(i = 0; i < work->n_active; i++){
+        id = work->WS[i];
+        y = work->lam_star[i] < 0 ? -work->lam_star[i] : work->lam_star[i];
+        if(y != 0 && DAQP_IS_SOFT(id)) return 0;
+        qzero += y;
+        if(id < ms) continue;
+        yd += work->lam_star[i]*(DAQP_IS_LOWER(id) ? work->dlower[id] : work->dupper[id]);
+        tol += y*work->settings->primal_tol*(work->scaling != NULL ? work->scaling[id] : 1);
+    }
+    qzero *= work->settings->zero_tol;
+    // q_j = -u_j, or -u_j - y_j if the simple bound j is active (infinite bounds give huge qmin/qmax)
+    for(j = 0; j < n + work->n_active; j++){
+        if(j < n){
+            if(j < ms && DAQP_IS_ACTIVE(j)) continue;
+            id = j;
+            q = -u[j];
+        }
+        else{
+            id = work->WS[j-n];
+            if(id >= ms) continue;
+            q = -u[id] - work->lam_star[j-n];
+        }
+        if(q <= qzero && q >= -qzero) continue;
+        if(id >= ms || DAQP_IS_SOFT(id)) return 0; // No (hard) simple bound
+        qmin += q*(q > 0 ? work->dlower[id] : work->dupper[id]);
+        qmax += q*(q > 0 ? work->dupper[id] : work->dlower[id]);
+        tol += (q < 0 ? -q : q)*work->settings->primal_tol;
+    }
+    return qmin - yd > tol || (equality && yd - qmax > tol);
+}
+
+// Whether the singular direction p (in lam_star), a dependency among immutable constraints, certifies
+// infeasibility: it is exact, ||M_W'p|| <= zero_tol*||p||_1, or the simple bounds rule it out
+int daqp_certified_dependency(DAQPWorkspace *work){
     int i;
     c_float p1 = 0, rmax = 0;
     c_float *r = work->zldl;
@@ -603,7 +643,7 @@ int daqp_exact_dependency(DAQPWorkspace *work){
     daqp_sub_working_set_rows(work, work->lam_star, r);
     for(i = 0; i < work->n; i++) if(r[i] > rmax || -r[i] > rmax) rmax = r[i] > 0 ? r[i] : -r[i];
     for(i = 0; i < work->n_active; i++) p1 += work->lam_star[i] < 0 ? -work->lam_star[i] : work->lam_star[i];
-    return rmax <= work->settings->zero_tol*p1;
+    return rmax <= work->settings->zero_tol*p1 || daqp_box_farkas(work, r, 1);
 }
 
 // Whether the other constraints of a singular working set imply the last one: the bounds are
@@ -638,10 +678,10 @@ int daqp_activate_constraints(DAQPWorkspace *work){
         daqp_activate_constraint(work,i);
         if(work->sing_ind != DAQP_EMPTY_IND){
             // The new equality is linearly dependent on the active equalities.
-            // If it is not implied by them, an exact dependency certifies
+            // If it is not implied by them, a certified dependency proves
             // infeasibility (a numerical one might not)
             const int implied = daqp_implied_last(work);
-            const int infeasible = !implied && daqp_exact_dependency(work);
+            const int infeasible = !implied && daqp_certified_dependency(work);
             daqp_drop_singular_last(work);
             if(infeasible) exitflag = DAQP_EXIT_INFEASIBLE;
             else if(!implied && exitflag != DAQP_EXIT_INFEASIBLE)
