@@ -595,10 +595,17 @@ int daqp_drop_singular_last(DAQPWorkspace *work){
 // (= for equalities), with q the combination of the general constraints, which no x in the box
 // of the (hard) simple bounds satisfies
 int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const int equality){
-    int i, j, id;
+    int i, j, id, n_skip = 0, n_ws = 0;
     const int n = work->n, ms = work->ms;
     c_float yd = 0, tol = 0, qmin = 0, qmax = 0, qzero = 0, q, y;
     if(ms == 0 || work->Rinv != NULL || work->RinvD != NULL || work->v != NULL || work->Mop != NULL) return 0;
+    // q'u = y'd, so qmin > y'd needs u outside the box of the inactive simple bounds
+    if(!equality){
+        for(j = 0; j < ms; j++)
+            if(!DAQP_IS_ACTIVE(j) && (u[j] > work->dupper[j]+work->settings->primal_tol ||
+                        u[j] < work->dlower[j]-work->settings->primal_tol)) break;
+        if(j == ms) return 0;
+    }
     for(i = 0; i < work->n_active; i++){
         id = work->WS[i];
         y = work->lam_star[i] < 0 ? -work->lam_star[i] : work->lam_star[i];
@@ -612,21 +619,24 @@ int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const int equality){
     // q_j = -u_j, or -u_j - y_j if the simple bound j is active (infinite bounds give huge qmin/qmax)
     for(j = 0; j < n + work->n_active; j++){
         if(j < n){
-            if(j < ms && DAQP_IS_ACTIVE(j)) continue;
+            if(j < ms && DAQP_IS_ACTIVE(j)){ n_skip++; continue; }
             id = j;
             q = -u[j];
         }
         else{
             id = work->WS[j-n];
             if(id >= ms) continue;
+            n_ws++;
             q = -u[id] - work->lam_star[j-n];
         }
         if(q <= qzero && q >= -qzero) continue;
         if(id >= ms || DAQP_IS_SOFT(id)) return 0; // No (hard) simple bound
+        if(!equality && (q > 0 ? work->dlower[id] <= -DAQP_INF : work->dupper[id] >= DAQP_INF)) return 0; // qmin = -inf
         qmin += q*(q > 0 ? work->dlower[id] : work->dupper[id]);
         qmax += q*(q > 0 ? work->dupper[id] : work->dlower[id]);
         tol += (q < 0 ? -q : q)*work->settings->primal_tol;
     }
+    if(n_skip != n_ws) return 0; // Bounds marked active in sense but not yet in the working set
     return qmin - yd > tol || (equality && yd - qmax > tol);
 }
 

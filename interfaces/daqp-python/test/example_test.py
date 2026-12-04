@@ -726,9 +726,18 @@ class TestSemiProximal(unittest.TestCase):
         bupper = np.array([10.0, 10.0, 1.0, 3.0], dtype=c_double)
         blower = np.array([-10.0, -10.0, 1.0, 3.0], dtype=c_double)
         sense = np.array([0, 0, 5, 5], dtype=c_int)
-        _, _, exitflag, _ = daqp.solve(None, None, A, bupper, blower, sense,
-                                       eq_reduction=daqp.EQ_REDUCTION_OFF)
-        self.assertEqual(exitflag, -1)
+        for eq_reduction in (daqp.EQ_REDUCTION_AUTO, daqp.EQ_REDUCTION_OFF):
+            _, _, exitflag, _ = daqp.solve(None, None, A, bupper, blower, sense,
+                                           eq_reduction=eq_reduction)
+            self.assertEqual(exitflag, -1)
+        # With wide bounds, x = (1-2e8, 2e8) is feasible: no certificate, also when the
+        # simple bounds are marked active (they enter the working set after the equalities)
+        bupper[:2], blower[:2] = 1e9, -1e9
+        for sense_bounds in (0, 1):
+            sense = np.array([sense_bounds, sense_bounds, 5, 5], dtype=c_int)
+            _, _, exitflag, _ = daqp.solve(None, None, A, bupper, blower, sense,
+                                           eq_reduction=daqp.EQ_REDUCTION_OFF)
+            self.assertNotEqual(exitflag, -1)
 
     def test_soft_weights_with_eliminated_equalities(self):
         """Weights set before the first solve, while the equality-reduced
