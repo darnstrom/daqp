@@ -214,6 +214,8 @@ static void daqp_add_soft(DAQPWorkspace *work, const int id, const c_float v){
     daqp_pivot_last(work);
 }
 
+// Add the most violated constraint to the working set. Returns 1 if one was added, 0 if none is
+// violated, and -1 if the simple bounds certify infeasibility (see daqp_box_farkas)
 int daqp_add_infeasible(DAQPWorkspace *work){
     int j,disp;
     c_float ep = -work->settings->primal_tol;
@@ -281,6 +283,8 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     }
     // No constraint is infeasible => return
     if(add_ind == DAQP_EMPTY_IND) return 0;
+    // A simple bound would enter: the simple bounds might certify infeasibility instead (Farkas)
+    if(add_ind < work->ms && work->bnb == NULL && daqp_box_farkas(work, work->u, 0)) return -1;
     // Otherwise add infeasible constraint to working set
     if(isupper)
         DAQP_SET_UPPER(add_ind);
@@ -599,13 +603,6 @@ int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const int equality){
     const int n = work->n, ms = work->ms;
     c_float yd = 0, tol = 0, qmin = 0, qmax = 0, qzero = 0, q, y;
     if(ms == 0 || work->Rinv != NULL || work->RinvD != NULL || work->v != NULL || work->Mop != NULL) return 0;
-    // q'u = y'd, so qmin > y'd needs u outside the box of the inactive simple bounds
-    if(!equality){
-        for(j = 0; j < ms; j++)
-            if(!DAQP_IS_ACTIVE(j) && (u[j] > work->dupper[j]+work->settings->primal_tol ||
-                        u[j] < work->dlower[j]-work->settings->primal_tol)) break;
-        if(j == ms) return 0;
-    }
     for(i = 0; i < work->n_active; i++){
         id = work->WS[i];
         y = work->lam_star[i] < 0 ? -work->lam_star[i] : work->lam_star[i];
@@ -619,7 +616,8 @@ int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const int equality){
     // q_j = -u_j, or -u_j - y_j if the simple bound j is active (infinite bounds give huge qmin/qmax)
     for(j = 0; j < n + work->n_active; j++){
         if(j < n){
-            if(j < ms && DAQP_IS_ACTIVE(j)){ n_skip++; continue; }
+            // In the working set (while it is formed, only the immutable bounds are)
+            if(j < ms && DAQP_IS_ACTIVE(j) && (!equality || DAQP_IS_IMMUTABLE(j))){ n_skip++; continue; }
             id = j;
             q = -u[j];
         }

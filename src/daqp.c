@@ -30,8 +30,8 @@ int daqp_ldp(DAQPWorkspace *work){
             // Check dual feasibility of CSP
             if(!daqp_remove_blocking(work)){ //lam_star >= 0 (i.e., dual feasible)
                 daqp_compute_primal_and_fval(work);
-                // Infeasibility: fval termination criterion, or the simple bounds (Farkas)
-                if(work->fval > fval_bound || (work->bnb == NULL && daqp_box_farkas(work, work->u, 0))){
+                // fval termination criterion
+                if(work->fval > fval_bound){
                     exitflag = DAQP_EXIT_INFEASIBLE;
                     break;
                 }
@@ -47,6 +47,10 @@ int daqp_ldp(DAQPWorkspace *work){
                         added = daqp_add_infeasible(work);
                     }
                     else dir_ready = 1; // (used in the singular case)
+                }
+                if(added < 0){ // The simple bounds certify infeasibility
+                    exitflag = DAQP_EXIT_INFEASIBLE;
+                    break;
                 }
                 if(!added){ //mu >= (i.e., primal feasible)
                                            // All KKT-conditions satisfied -> optimum found
@@ -88,7 +92,11 @@ int daqp_ldp(DAQPWorkspace *work){
                         daqp_refine_active(work);
                         // A constraint added after the refinement goes through
                         // the cycle guard, like any other addition
-                        if(daqp_add_infeasible(work)){
+                        if((added = daqp_add_infeasible(work)) < 0){
+                            exitflag = DAQP_EXIT_INFEASIBLE;
+                            break;
+                        }
+                        if(added){
                             refine_adds++;
                             goto cycle_guard;
                         }

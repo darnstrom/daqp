@@ -1249,7 +1249,7 @@ int daqp_eq_update(DAQPWorkspace* work, DAQPProblem* qp, int mask,
     flag = eq_reduce_rhs(work,qp,!rebuild);
     // In feasibility mode, the full problem can still certify the dependency with the
     // simple bounds (daqp_certified_dependency)
-    if(flag == DAQP_EXIT_OVERDETERMINED_INITIAL && qp->H == NULL && qp->f == NULL && qp->ms > 0){
+    if(flag == DAQP_EXIT_OVERDETERMINED_INITIAL && qp->H == NULL && qp->f == NULL && qp->ms == qp->n){
         daqp_eq_deactivate(work);
         return DAQP_EQ_NOT_REDUCED;
     }
