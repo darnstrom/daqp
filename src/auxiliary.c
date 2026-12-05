@@ -224,6 +224,9 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     c_float Mu,min_cand;
     int isupper=0, add_ind=DAQP_EMPTY_IND;
     const c_float noise = daqp_noise_floor(work); // 0 unless cycling persisted
+    // Feasibility mode (see daqp_box_farkas)
+    const int fm = work->ms > 0 && work->bnb == NULL && work->Rinv == NULL && work->RinvD == NULL &&
+        work->v == NULL && work->Mop == NULL;
     // Simple bounds
     for(j=0, disp=0;j<work->ms;j++){
         // Never activate immutable or already active constraints
@@ -284,12 +287,16 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     // No constraint is infeasible => return
     if(add_ind == DAQP_EMPTY_IND) return 0;
     // A simple bound would enter: the simple bounds might certify infeasibility instead (Farkas)
-    if(add_ind < work->ms && work->bnb == NULL){
+    if(add_ind < work->ms && fm){
         if(daqp_box_farkas(work, work->u, work->lam_star, 0)) return -1;
-        // ... or the dual step lam_star-lam (in lam, which is discarded below), which lacks the part
-        // of the multipliers that only follows the primal iterate
+        // ... or the dual step lam_star-lam (in lam, which is discarded below unless a certificate is
+        // found), which lacks the part of the multipliers that only follows the primal iterate
         for(j = 0; j < work->n_active; j++) work->lam[j] = work->lam_star[j]-work->lam[j];
-        if(daqp_box_farkas(work, NULL, work->lam, 0)) return -1;
+        if(daqp_box_farkas(work, NULL, work->lam, 0)){
+            // Restore the dual iterate (the working set is kept for a hot start)
+            for(j = 0; j < work->n_active; j++) work->lam[j] = work->lam_star[j]-work->lam[j];
+            return -1;
+        }
     }
     // Otherwise add infeasible constraint to working set
     if(isupper)
@@ -609,12 +616,6 @@ int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const c_float *lam, c
     const int n = work->n, ms = work->ms;
     c_float yd = 0, tol = 0, qmin = 0, qmax = 0, qzero = 0, q, y;
     if(ms == 0 || work->Rinv != NULL || work->RinvD != NULL || work->v != NULL || work->Mop != NULL) return 0;
-    if(u == NULL){ // u = -M_W'lam, in xold (scratch: unused in feasibility mode)
-        if(work->xold == NULL) return 0;
-        for(j = 0; j < n; j++) work->xold[j] = 0;
-        daqp_sub_working_set_rows(work, lam, work->xold);
-        u = work->xold;
-    }
     for(i = 0; i < work->n_active; i++){
         id = work->WS[i];
         y = lam[i] < 0 ? -lam[i] : lam[i];
@@ -626,6 +627,13 @@ int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const c_float *lam, c
         tol += y*work->settings->primal_tol*(work->scaling != NULL ? work->scaling[id] : 1);
     }
     qzero *= work->settings->zero_tol;
+    // Form u only for multipliers with valid signs (which the dual step often lacks)
+    if(u == NULL){ // u = -M_W'lam, in xold (scratch: unused in feasibility mode)
+        if(work->xold == NULL) return 0;
+        for(j = 0; j < n; j++) work->xold[j] = 0;
+        daqp_sub_working_set_rows(work, lam, work->xold);
+        u = work->xold;
+    }
     // q_j = -u_j, or -u_j - y_j if the simple bound j is active (infinite bounds give huge qmin/qmax)
     for(j = 0; j < n + work->n_active; j++){
         if(j < n){
