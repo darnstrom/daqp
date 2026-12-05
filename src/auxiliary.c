@@ -600,10 +600,10 @@ int daqp_drop_singular_last(DAQPWorkspace *work){
     return id;
 }
 
-// Whether the multipliers y = lam_star of the working set, with u = -M_W'y, certify infeasibility in
-// feasibility mode (H = NULL, f = NULL, not multistage), Farkas: every feasible x has q'x <= y'd
-// (= for equalities), with q the combination of the general constraints, which no x in the box
-// of the (hard) simple bounds satisfies
+// Whether the multipliers y = lam of the working set, with u = -M_W'y (formed in xold if NULL),
+// certify infeasibility in feasibility mode (H = NULL, f = NULL, not multistage), Farkas: every
+// feasible x has q'x <= y'd (= for equalities), with q the combination of the general constraints,
+// which no x in the box of the (hard) simple bounds satisfies
 int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const c_float *lam, const int equality){
     int i, j, id, n_skip = 0, n_ws = 0;
     const int n = work->n, ms = work->ms;
