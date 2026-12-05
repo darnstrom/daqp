@@ -214,6 +214,13 @@ static void daqp_add_soft(DAQPWorkspace *work, const int id, const c_float v){
     daqp_pivot_last(work);
 }
 
+// Feasibility mode, in which the simple bounds can certify infeasibility (daqp_box_farkas): H = NULL,
+// f = NULL, with simple bounds, and not multistage, BnB or hierarchical (which uses xold)
+static int daqp_feasibility_mode(const DAQPWorkspace *work){
+    return work->ms > 0 && work->bnb == NULL && !DAQP_IS_HIERARCHICAL(work) && work->Rinv == NULL &&
+        work->RinvD == NULL && work->v == NULL && work->Mop == NULL;
+}
+
 // Add the most violated constraint to the working set. Returns 1 if one was added, 0 if none is
 // violated, and -1 if the simple bounds certify infeasibility (see daqp_box_farkas)
 int daqp_add_infeasible(DAQPWorkspace *work){
@@ -224,9 +231,7 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     c_float Mu,min_cand;
     int isupper=0, add_ind=DAQP_EMPTY_IND;
     const c_float noise = daqp_noise_floor(work); // 0 unless cycling persisted
-    // Feasibility mode (see daqp_box_farkas)
-    const int fm = work->ms > 0 && work->bnb == NULL && work->Rinv == NULL && work->RinvD == NULL &&
-        work->v == NULL && work->Mop == NULL;
+    const int fm = daqp_feasibility_mode(work); // (see daqp_box_farkas)
     // Simple bounds
     for(j=0, disp=0;j<work->ms;j++){
         // Never activate immutable or already active constraints
@@ -608,14 +613,14 @@ int daqp_drop_singular_last(DAQPWorkspace *work){
 }
 
 // Whether the multipliers y = lam of the working set, with u = -M_W'y (formed in xold if NULL),
-// certify infeasibility in feasibility mode (H = NULL, f = NULL, not multistage), Farkas: every
+// certify infeasibility in feasibility mode (daqp_feasibility_mode), Farkas: every
 // feasible x has q'x <= y'd (= for equalities), with q the combination of the general constraints,
 // which no x in the box of the (hard) simple bounds satisfies
 int daqp_box_farkas(DAQPWorkspace *work, const c_float *u, const c_float *lam, const int equality){
     int i, j, id, n_skip = 0, n_ws = 0;
     const int n = work->n, ms = work->ms;
     c_float yd = 0, tol = 0, qmin = 0, qmax = 0, qzero = 0, q, y;
-    if(ms == 0 || work->Rinv != NULL || work->RinvD != NULL || work->v != NULL || work->Mop != NULL) return 0;
+    if(!daqp_feasibility_mode(work)) return 0;
     for(i = 0; i < work->n_active; i++){
         id = work->WS[i];
         y = lam[i] < 0 ? -lam[i] : lam[i];
