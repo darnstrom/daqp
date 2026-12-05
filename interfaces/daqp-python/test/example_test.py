@@ -710,6 +710,35 @@ class TestSemiProximal(unittest.TestCase):
                                            eq_reduction=eq_reduction)
             self.assertEqual(exitflag, -1)
 
+    def test_infeasibility_from_simple_bounds(self):
+        """In feasibility mode, the simple bounds prove infeasibility without entering the working set."""
+        # sum(x) >= n+1 with 0 <= x <= 1
+        n = 50
+        A = np.ones((1, n), dtype=c_double)
+        bupper = np.array(n*[1.0] + [1e30], dtype=c_double)
+        blower = np.array(n*[0.0] + [n+1.0], dtype=c_double)
+        sense = np.zeros(n+1, dtype=c_int)
+        _, _, exitflag, info = daqp.solve(None, None, A, bupper, blower, sense)
+        self.assertEqual(exitflag, -1)
+        self.assertLess(info['iterations'], 5)
+        # Nearly dependent equalities x1 + x2 = 1, x1 + (1+1e-8)x2 = 3 (only x2 = 2e8 satisfies them)
+        A = np.array([[1.0, 1.0], [1.0, 1.0 + 1e-8]], dtype=c_double)
+        bupper = np.array([10.0, 10.0, 1.0, 3.0], dtype=c_double)
+        blower = np.array([-10.0, -10.0, 1.0, 3.0], dtype=c_double)
+        sense = np.array([0, 0, 5, 5], dtype=c_int)
+        for eq_reduction in (daqp.EQ_REDUCTION_AUTO, daqp.EQ_REDUCTION_OFF):
+            _, _, exitflag, _ = daqp.solve(None, None, A, bupper, blower, sense,
+                                           eq_reduction=eq_reduction)
+            self.assertEqual(exitflag, -1)
+        # With wide bounds, x = (1-2e8, 2e8) is feasible: no certificate, also when the
+        # simple bounds are marked active (they enter the working set after the equalities)
+        bupper[:2], blower[:2] = 1e9, -1e9
+        for sense_bounds in (0, 1):
+            sense = np.array([sense_bounds, sense_bounds, 5, 5], dtype=c_int)
+            _, _, exitflag, _ = daqp.solve(None, None, A, bupper, blower, sense,
+                                           eq_reduction=daqp.EQ_REDUCTION_OFF)
+            self.assertNotEqual(exitflag, -1)
+
     def test_soft_weights_with_eliminated_equalities(self):
         """Weights set before the first solve, while the equality-reduced
         problem is in the workspace, have one entry per original constraint."""
