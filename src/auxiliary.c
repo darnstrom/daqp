@@ -810,13 +810,14 @@ void daqp_sub_working_set_rows(DAQPWorkspace *work, const c_float* dlam, c_float
 // still decreases substantially in the refinement, the working set is singular.
 // (c is stored in the new row of L, and the residual r in zldl)
 // Only a singular verdict changes the factorization: otherwise the original row of L and pivot
-// are kept (the row is saved in the unused next row of L, which exists since n_active < n)
+// are kept (the row is saved in the unused next row of L, which exists if n_active < n; else the
+// working set is singular and the refined row is always kept)
 void daqp_refine_pivot(DAQPWorkspace *work, const int add_ind, const int L_start){
     int i, j, disp, it;
     const int k = work->n_active, n = work->n;
     c_float *c = work->L+L_start, *l = c+k+1, *r = work->zldl, rr[2];
     work->reuse_ind = 0; // xldl and zldl are used as scratch
-    for(i = 0; i < k; i++) l[i] = c[i];
+    if(k < n) for(i = 0; i < k; i++) l[i] = c[i];
     daqp_solve_Lt(work->L, c, k); // c = L'\l
     for(it = 0; it < 2; it++){
         for(j = 0; j < n; j++) r[j] = 0; // r = m - M_W'c
@@ -834,7 +835,7 @@ void daqp_refine_pivot(DAQPWorkspace *work, const int add_ind, const int L_start
         daqp_solve_working_set(work);
         for(i = 0; i < k; i++) c[i] -= work->xldl[i];
     }
-    if(rr[1] >= DAQP_PIVOT_REFINE_DECREASE*rr[0]){ // Nonsingular: keep the original row
+    if(k < n && rr[1] >= DAQP_PIVOT_REFINE_DECREASE*rr[0]){ // Nonsingular: keep the original row
         for(i = 0; i < k; i++) c[i] = l[i];
         return;
     }
