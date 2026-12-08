@@ -12,6 +12,11 @@ int daqp_ldp(DAQPWorkspace *work){
     c_float best_fval = -1;
     c_float fval_bound = 2*work->settings->fval_bound; // Internal objective is twice the nomninal
     work->state &= ~DAQP_STATE_NOISE_FLOOR;
+    // Until a constraint has been added, a warm started working set is reduced
+    // from lam = 1 (folded sign) in every step. This keeps the iterates (and hence
+    // the complexity) piecewise affine in the problem data. Not used if hot started.
+    int warm_phase = !(work->state & DAQP_STATE_HOT_START);
+    work->state &= ~DAQP_STATE_HOT_START;
 
     // Correctly cleanup a singular working-set on entry
     if(work->sing_ind != DAQP_EMPTY_IND && work->sing_ind == work->n_active-1 &&
@@ -119,6 +124,7 @@ int daqp_ldp(DAQPWorkspace *work){
                 }
 
 cycle_guard:
+                warm_phase = 0;
                 // Cycle guard
                 if(work->fval-best_fval < work->settings->progress_tol){
                     if(cycle_counter++ > work->settings->cycle_tol){
@@ -144,6 +150,10 @@ cycle_guard:
                     cycle_counter = 0;
                     refine_adds = 0;
                 }
+            }
+            else if(warm_phase){ // A constraint was removed in the warm phase
+                for(i = 0; i < work->n_active; i++)
+                    work->lam[i] = DAQP_IS_LOWER(work->WS[i]) ? -1 : 1;
             }
         }
         else{// Singular case

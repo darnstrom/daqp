@@ -159,6 +159,8 @@ extern "C" {
 #define DAQP_STATE_NOISE_FLOOR 8192
 // The LDP is formed from the presolved copy of qp (see daqp_presolve)
 #define DAQP_STATE_PRESOLVED 16384
+// The next solve is hot started (from the optimal dual of a previous solve)
+#define DAQP_STATE_HOT_START 32768
 // The latest daqp_solve succeeded without eliminated equalities (cleared by updates; bit 128 is unused in the state)
 #define DAQP_STATE_SOLVED 128
 

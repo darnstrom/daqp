@@ -375,9 +375,12 @@ int daqp_process_node(DAQPNode* node, DAQPWorkspace* work){
             }
         }
         else{
+            // Hot start from the optimal dual of the parent
+            for(int i = 0; i < work->n_active; i++) work->lam[i] = work->lam_star[i];
             daqp_add_upper_lower(node->bin_id,work);
             work->sense[DAQP_REMOVE_LOWER_FLAG(node->bin_id)] |= DAQP_IMMUTABLE; //Equality
-            if(work->sing_ind != DAQP_EMPTY_IND){
+            if(work->sing_ind == DAQP_EMPTY_IND) work->state |= DAQP_STATE_HOT_START;
+            else{
                 if(daqp_implied_last(work)){ // Need to cold start to not miss integer feasible
                     if(daqp_setup_cold_bnb(node,work) < 0) return DAQP_EXIT_INFEASIBLE;
                 }
@@ -393,6 +396,8 @@ int daqp_process_node(DAQPNode* node, DAQPWorkspace* work){
                     }
                     if(r > work->settings->primal_tol*scale) for(i = 0; i <= work->sing_ind; i++) work->lam_star[i] = -work->lam_star[i];
                     if(!daqp_remove_blocking(work)) return DAQP_EXIT_INFEASIBLE;
+                    // Hot start from the multipliers after the singular step
+                    work->state |= DAQP_STATE_HOT_START;
                 }
             }
         }
