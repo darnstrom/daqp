@@ -14,6 +14,7 @@ jobs:
     strategy:
       matrix:
         version:
+          - 'min'
           - '1'
         os:
           - ubuntu-latest
@@ -30,6 +31,7 @@ jobs:
       - uses: julia-actions/setup-julia@v2
         with:
           version: ${{ matrix.version }}
+          project: interfaces/daqp-julia
           arch: ${{ matrix.arch }}
       - name: "Test Julia interface"
         run: julia --color=yes --project=build/interfaces/daqp-julia -e "using Pkg; Pkg.test()"
