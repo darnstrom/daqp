@@ -402,7 +402,7 @@ int daqp_process_node(DAQPNode* node, DAQPWorkspace* work){
         }
         // Add binary constraint
     }
-    // Solve relaxation (a node that is not hot started is reduced as in the warm phase of daqp_ldp)
+    // Solve relaxation
     if(!hot) work->state |= DAQP_STATE_WARM_PHASE;
     exitflag = daqp_ldp(work);
     work->bnb->itercount += work->iterations;
