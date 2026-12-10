@@ -12,11 +12,12 @@ int daqp_ldp(DAQPWorkspace *work){
     c_float best_fval = -1;
     c_float fval_bound = 2*work->settings->fval_bound; // Internal objective is twice the nomninal
     work->state &= ~DAQP_STATE_NOISE_FLOOR;
-    // In B&B, until a constraint has been added, a warm started working set is reduced
-    // from lam = 1 (folded sign) in every step. This keeps the iterates (and hence
-    // the complexity) piecewise affine in the problem data. Not used if hot started.
-    int warm_phase = work->bnb != NULL && !(work->state & DAQP_STATE_HOT_START);
-    work->state &= ~DAQP_STATE_HOT_START;
+    // If requested (by B&B), until a constraint has been added, a warm started working set
+    // is reduced from lam = 1 (folded sign) in every step. This keeps the iterates (and
+    // hence the complexity) piecewise affine in the problem data, which complexity
+    // certification of B&B (e.g., BnBCertain.jl) relies on.
+    int warm_phase = work->state & DAQP_STATE_WARM_PHASE;
+    work->state &= ~DAQP_STATE_WARM_PHASE;
 
     // Correctly cleanup a singular working-set on entry
     if(work->sing_ind != DAQP_EMPTY_IND && work->sing_ind == work->n_active-1 &&
