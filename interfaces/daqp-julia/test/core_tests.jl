@@ -558,6 +558,44 @@ end
     rm(srcdir, recursive=true)
 end
 
+@testset "Soft constraints with hard infeasibility" begin
+    # Hard-infeasible QPs whose singular direction carries rounding on soft rows with free
+    # slacks: those rows must not block the direction (removing them made DAQP cycle).
+    # Pairs of soft rows contradict each other, so the slacks are needed at the optimum.
+    function soft_miqp(n,m,ms,nb,nsoft)
+        H,f,A,bu,bl,s = generate_test_MIQP(n,m,ms,nb)
+        rows = ms .+ randperm(m-ms-1)[1:nsoft] .+ 1 # (not the cardinality row ms+1)
+        for (j,r) in enumerate(rows)
+            s[r] |= DAQPBase.SOFT
+            bu[r] = 3*randn(); bl[r] = rand() < 0.5 ? -1e30 : bu[r] - 2*rand()
+            if iseven(j)
+                r0 = rows[j-1]; A[r-ms,:] = -A[r0-ms,:]
+                bu[r] = -bu[r0] - 0.5 - 2*rand(); bl[r] = -1e30
+            end
+        end
+        return H,f,A,bu,bl,s
+    end
+    Random.seed!(20005)
+    local prob
+    for _ in 1:83; prob = soft_miqp(20,60,20,10,5); end
+    H,f,A,bu,bl,s = prob
+    nb = 10
+    exitflags = Int[]
+    for c in 0:(2^nb-1) # every fixation of the binaries
+        bu2, bl2, s2 = copy(bu), copy(bl), copy(s)
+        for k in 1:nb
+            bu2[k] = bl2[k] = (c>>(k-1))&1
+            s2[k] = DAQPBase.EQUALITY
+        end
+        push!(exitflags, quadprog(H,f,A,bu2,bl2,s2)[3])
+    end
+    @test all(in((1, 2, -1)), exitflags)
+    @test any(==(-1), exitflags) && any(==(2), exitflags)
+    # (the leaf that cycled before the fix)
+    opt = [0,0,1,1,0,1,1,0,0,0]
+    @test exitflags[1+sum(opt[k]<<(k-1) for k in 1:nb)] == -1
+end
+
 @testset "Code generation" begin
     n = 5; m = 5; ms = 5; nAct =2;
     xref,H,f,A,bupper,blower,sense = generate_test_QP(n,m,ms,nAct,kappa)

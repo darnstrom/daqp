@@ -357,6 +357,11 @@ int daqp_remove_blocking(DAQPWorkspace *work){
     // Blocking beyond dual_tol, or beyond zero_tol for a singular direction (which
     // is not a multiplier, but scaled to 1 for the constraint that made it singular)
     const c_float tol = singular ? work->settings->zero_tol : work->settings->dual_tol;
+    // A free slack regularizes its row, so an exact singular direction has no component on it:
+    // if the free slacks only carry rounding in the direction, they cannot block it
+    if(singular && daqp_soft_curvature(work) == 0)
+        for(i = 0; i <= work->sing_ind; i++)
+            if(DAQP_IS_SOFT(work->WS[i]) && DAQP_IS_SLACK_FREE(work->WS[i])) work->lam_star[i] = 0;
 
     for(i = 0; i < work->n_active; i++){
         ind = work->WS[i];
