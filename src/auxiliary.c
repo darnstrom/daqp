@@ -359,7 +359,8 @@ int daqp_remove_blocking(DAQPWorkspace *work){
     const c_float tol = singular ? work->settings->zero_tol : work->settings->dual_tol;
     // A free slack regularizes its row, so an exact singular direction has no component on it:
     // if the free slacks only carry rounding in the direction, they cannot block it
-    if(singular && daqp_soft_curvature(work) == 0)
+    const c_float soft_curv = singular ? daqp_soft_curvature(work) : 0;
+    if(singular && soft_curv == 0)
         for(i = 0; i <= work->sing_ind; i++)
             if(DAQP_IS_SOFT(work->WS[i]) && DAQP_IS_SLACK_FREE(work->WS[i])) work->lam_star[i] = 0;
 
@@ -405,14 +406,11 @@ int daqp_remove_blocking(DAQPWorkspace *work){
         }
     }
     if(rm_ind == DAQP_EMPTY_IND){
-        if(singular){
-            const c_float c = daqp_soft_curvature(work);
-            if(c > 0){ // Blocked by the slacks
-                if(work->D[work->sing_ind] < c) work->D[work->sing_ind] = c;
-                if(work->reuse_ind > work->sing_ind) work->reuse_ind = work->sing_ind;
-                work->sing_ind = DAQP_EMPTY_IND;
-                return 1;
-            }
+        if(soft_curv > 0){ // Blocked by the slacks (only when singular)
+            if(work->D[work->sing_ind] < soft_curv) work->D[work->sing_ind] = soft_curv;
+            if(work->reuse_ind > work->sing_ind) work->reuse_ind = work->sing_ind;
+            work->sing_ind = DAQP_EMPTY_IND;
+            return 1;
         }
         return 0; // Either dual feasible or primal infeasible
     }
