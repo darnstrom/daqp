@@ -558,6 +558,20 @@ end
     rm(srcdir, recursive=true)
 end
 
+@testset "Soft constraints with hard infeasibility" begin
+    # The hard constraints are infeasible, and the soft rows 6 and 9 contradict each other
+    # (so their slacks are free). The singular direction that certifies infeasibility
+    # carries rounding on the soft rows, which must not block it (removing them cycled).
+    H = [3.87 -2.39 -0.597 0.917; -2.39 3.94 0.223 0.376; -0.597 0.223 1.93 0.866; 0.917 0.376 0.866 5.44]
+    f = [-31.6, -137, -61.4, -26.9]
+    A = [1 1 1 0; 0.0563 0.89 1.15 -0.558; -1.41 -1.95 -0.348 0.00178;
+         -0.436 -0.442 0.278 0.791; -0.0563 -0.89 -1.15 0.558; -0.202 -0.18 -1.53 0.00316]
+    bu = [0, 1, 0, 2.47, 1, 7.35, 2.67, 1.94, -8.07, 4.37]
+    bl = [0, 1, 0, -15, -1e30, -1e30, -1.93, -3.41, -1e30, -6.92]
+    sense = Cint[5, 5, 5, 0, 0, 8, 0, 0, 8, 0]
+    @test quadprog(H,f,A,bu,bl,sense)[3] == -1
+end
+
 @testset "Code generation" begin
     n = 5; m = 5; ms = 5; nAct =2;
     xref,H,f,A,bupper,blower,sense = generate_test_QP(n,m,ms,nAct,kappa)
