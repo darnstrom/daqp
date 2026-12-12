@@ -66,7 +66,9 @@ int main(int argc, char **argv){
                 if(fabs(r[i]-s) > err[pass]*DBL_EPSILON*mag) err[pass] = fabs(r[i]-s)/(DBL_EPSILON*mag);
             }
             if(pass) break;
-            if(daqp_refine_step(&work, r, du) != DAQP_EXIT_OPTIMAL){ err[1] = INFINITY; break; }
+            // (skipped, without changes, when complementarity already meets tol)
+            if(daqp_refine_step(&work, r, du, INFINITY) != 0 ||
+               daqp_refine_step(&work, r, du, -1) != DAQP_EXIT_OPTIMAL){ err[1] = INFINITY; break; }
             daqp_apply_Rinv(&work, du);
             for(int j = 0; j < n; j++) x[j] += du[j];
         }

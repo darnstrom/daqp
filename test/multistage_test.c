@@ -1366,7 +1366,7 @@ static int test_refine_accuracy(void){
         if(setup_daqp_multistage(o, &work) < 0) continue;
         ms_solve(&res, &work);
         for(int pass = 0; pass < 2 && res.exitflag > 0; pass++){
-            if(pass && (daqp_multistage_refine(&work, z) != DAQP_EXIT_OPTIMAL || daqp_multistage_duals(&work, lam, NULL) == 0)) break;
+            if(pass && (daqp_multistage_refine(&work, z, -1) != DAQP_EXIT_OPTIMAL || daqp_multistage_duals(&work, lam, NULL) == 0)) break;
             constraints(o, z, c, lb, ub);
             for(int i = 0; i < g.m; i++){
                 if(lam[i] == 0) continue;
@@ -1493,7 +1493,7 @@ int main(int argc, char** argv){
 
         // Refinement: unsupported after BnB and with prox, else still optimal (and warm-started below)
         if(ok && es >= 0 && eo > 0 && hf){
-            const int rf = daqp_multistage_refine(&work, zo);
+            const int rf = daqp_multistage_refine(&work, zo, -1);
             if(rf != DAQP_EXIT_OPTIMAL && rf != DAQP_EXIT_UNSUPPORTED) ok = 0;
             if((work.bnb != NULL || (feat & F_PSD)) && rf != DAQP_EXIT_UNSUPPORTED) ok = 0;
             if(rf == DAQP_EXIT_OPTIMAL){

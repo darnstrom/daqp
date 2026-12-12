@@ -909,8 +909,9 @@ void daqp_refine_active(DAQPWorkspace *work){
     work->fval = fval;
 }
 
-int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du){
+int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du, const c_float tol){
     int i, j;
+    c_float comp = 0;
     const int na = work->n_active;
     if(na == 0 || work->sing_ind != DAQP_EMPTY_IND || work->bnb != NULL || work->n_prox > 0) return DAQP_EXIT_UNSUPPORTED;
     work->reuse_ind = 0; // xldl, zldl: scratch
@@ -919,7 +920,10 @@ int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du){
         work->xldl[i] = r[id]*(work->scaling != NULL ? work->scaling[id] : 1);
         if(DAQP_IS_SOFT(id) && DAQP_IS_SLACK_FREE(id))
             work->xldl[i] -= daqp_soft_residual(work,id,work->lam_star[i]);
+        const c_float ci = work->lam_star[i]*work->xldl[i]; // (scaling cancels)
+        if(!DAQP_IS_IMMUTABLE(id) && (ci > comp || -ci > comp)) comp = ci > 0 ? ci : -ci;
     }
+    if(comp <= tol) return 0;
     daqp_solve_working_set(work); // xldl = dlam
     for(i = 0; i < na; i++) work->lam_star[i] += work->xldl[i];
     for(j = 0; j < work->n; j++) du[j] = 0;
