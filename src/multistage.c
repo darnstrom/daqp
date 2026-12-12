@@ -2422,7 +2422,7 @@ void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work){
 #endif
 }
 
-int daqp_multistage_refine(DAQPWorkspace *work, c_float *x){
+int daqp_multistage_refine(DAQPWorkspace *work, c_float *x, const c_float tol){
     DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
     c_float *r = work->Mu, *du = ow->vlast; // scratch
     int i, j, t, k, off, flag;
@@ -2435,7 +2435,7 @@ int daqp_multistage_refine(DAQPWorkspace *work, c_float *x){
         r[id] -= (kind == DAQP_MULTISTAGE_BOUND ? (lo ? S->lb : S->ub) :
                   kind == DAQP_MULTISTAGE_GENERAL ? (lo ? S->lg : S->ug) : (lo ? S->lc : S->uc))[k];
     }
-    if((flag = daqp_refine_step(work, r, du)) != DAQP_EXIT_OPTIMAL) return flag;
+    if((flag = daqp_refine_step(work, r, du, tol)) != DAQP_EXIT_OPTIMAL) return flag;
     // dz = x + T*du (x: [x_t; u_t], dz: [u_t; x_t])
     multistage_simulate(ow, du);
     for(t = ow->x0free, off = 0; t <= ow->N; off += ow->st[t].nx + ow->st[t].nu, t++){
