@@ -358,7 +358,7 @@ static int daqp_bnb_restore_ws(DAQPNode* node, DAQPWorkspace* work){
 }
 
 int daqp_process_node(DAQPNode* node, DAQPWorkspace* work){
-    int exitflag;
+    int exitflag, hot = 0;
     work->bnb->nodecount+=1;
     if(node->depth >=0){
         // Fix a binary constraints
@@ -375,9 +375,12 @@ int daqp_process_node(DAQPNode* node, DAQPWorkspace* work){
             }
         }
         else{
+            // Hot start from the optimal dual of the parent
+            for(int i = 0; i < work->n_active; i++) work->lam[i] = work->lam_star[i];
             daqp_add_upper_lower(node->bin_id,work);
             work->sense[DAQP_REMOVE_LOWER_FLAG(node->bin_id)] |= DAQP_IMMUTABLE; //Equality
-            if(work->sing_ind != DAQP_EMPTY_IND){
+            if(work->sing_ind == DAQP_EMPTY_IND) hot = 1;
+            else{
                 if(daqp_implied_last(work)){ // Need to cold start to not miss integer feasible
                     if(daqp_setup_cold_bnb(node,work) < 0) return DAQP_EXIT_INFEASIBLE;
                 }
@@ -393,12 +396,14 @@ int daqp_process_node(DAQPNode* node, DAQPWorkspace* work){
                     }
                     if(r > work->settings->primal_tol*scale) for(i = 0; i <= work->sing_ind; i++) work->lam_star[i] = -work->lam_star[i];
                     if(!daqp_remove_blocking(work)) return DAQP_EXIT_INFEASIBLE;
+                    hot = 1; // Hot start from the multipliers after the singular step
                 }
             }
         }
         // Add binary constraint
     }
     // Solve relaxation
+    if(!hot) work->state |= DAQP_STATE_WARM_PHASE;
     exitflag = daqp_ldp(work);
     work->bnb->itercount += work->iterations;
 
@@ -407,6 +412,7 @@ int daqp_process_node(DAQPNode* node, DAQPWorkspace* work){
         // Force the retained fixed prefix to be recomputed during repair.
         work->reuse_ind=0;
         if(daqp_setup_cold_bnb(node,work) < 0) return DAQP_EXIT_INFEASIBLE;
+        work->state |= DAQP_STATE_WARM_PHASE;
         exitflag = daqp_ldp(work);
         work->bnb->itercount += work->iterations;
     }

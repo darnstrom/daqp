@@ -159,6 +159,8 @@ extern "C" {
 #define DAQP_STATE_NOISE_FLOOR 8192
 // The LDP is formed from the presolved copy of qp (see daqp_presolve)
 #define DAQP_STATE_PRESOLVED 16384
+// Warm phase in the next daqp_ldp (see daqp_ldp)
+#define DAQP_STATE_WARM_PHASE 32768
 // The latest daqp_solve succeeded without eliminated equalities (cleared by updates; bit 128 is unused in the state)
 #define DAQP_STATE_SOLVED 128
 

@@ -11,7 +11,10 @@ int daqp_ldp(DAQPWorkspace *work){
     int dir_ready=0; // lam_star is the singular direction (formed by daqp_implied_last)
     c_float best_fval = -1;
     c_float fval_bound = 2*work->settings->fval_bound; // Internal objective is twice the nomninal
-    work->state &= ~DAQP_STATE_NOISE_FLOOR;
+    // Warm phase (requested by B&B): until a constraint is added, reset lam to +-1 after each removal.
+    // This keeps the iterates piecewise affine in the data, as certification of B&B (BnBCertain.jl) needs.
+    int warm_phase = work->state & DAQP_STATE_WARM_PHASE;
+    work->state &= ~(DAQP_STATE_NOISE_FLOOR|DAQP_STATE_WARM_PHASE);
 
     // Correctly cleanup a singular working-set on entry
     if(work->sing_ind != DAQP_EMPTY_IND && work->sing_ind == work->n_active-1 &&
@@ -119,6 +122,7 @@ int daqp_ldp(DAQPWorkspace *work){
                 }
 
 cycle_guard:
+                warm_phase = 0;
                 // Cycle guard
                 if(work->fval-best_fval < work->settings->progress_tol){
                     if(cycle_counter++ > work->settings->cycle_tol){
@@ -144,6 +148,10 @@ cycle_guard:
                     cycle_counter = 0;
                     refine_adds = 0;
                 }
+            }
+            else if(warm_phase){
+                for(i = 0; i < work->n_active; i++) // (soft multipliers encode the slack state)
+                    if(!DAQP_IS_SOFT(work->WS[i])) work->lam[i] = DAQP_IS_LOWER(work->WS[i]) ? -1 : 1;
             }
         }
         else{// Singular case
