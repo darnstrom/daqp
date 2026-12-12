@@ -2426,7 +2426,7 @@ int daqp_multistage_refine(DAQPWorkspace *work, c_float *x){
     DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
     c_float *r = work->Mu, *du = ow->vlast; // scratch
     int i, j, t, k, off, flag;
-    if(!ow->lam_valid || ow->dz_valid || ow->eps > 0) return DAQP_EXIT_UNSUPPORTED;
+    if(!ow->lam_valid || !ow->sens_valid || ow->dz_valid) return DAQP_EXIT_UNSUPPORTED; // (sens_valid: solved, no BnB/prox)
     // Active residuals
     multistage_eval(ow, 1, r);
     for(i = 0; i < work->n_active; i++){
