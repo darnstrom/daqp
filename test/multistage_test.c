@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <float.h>
 #include <time.h>
 
 static double randu(void){ return 2.0*rand()/RAND_MAX - 1.0; }
@@ -1336,8 +1337,55 @@ static int test_zero_inputs(void){
     return ok;
 }
 
+// daqp_multistage_refine with large costs and small bounds (as in SQP near convergence): the active residuals of
+// the solve, about eps*|z_lqr|, go down to their rounding level
+static int test_refine_accuracy(void){
+    int ok = 1, solved = 0;
+    ext_mem = 0;
+    for(int k = 0; k < 20; k++){
+        Gen g;
+        generate(&g, 5 + rand()%15, 2 + rand()%4, 1 + rand()%3, 0, k%2 ? F_X0FREE : 0);
+        DAQPMultistage* o = &g.prob;
+        for(int t = 0; t <= o->N; t++){
+            for(int i = 0; i < o->nx[t]; i++) o->q[t][i] *= 1e3;
+            for(int i = 0; t < o->N && i < o->nu[t]; i++){ o->r[t][i] *= 1e3; }
+            for(int i = 0; t < o->N && i < o->nx[t+1]; i++) o->b[t][i] *= 1e-6;
+            for(int i = 0; i < o->nb[t]; i++){
+                if(o->lb[t][i] > -DAQP_INF) o->lb[t][i] *= 1e-6;
+                if(o->ub[t][i] < DAQP_INF) o->ub[t][i] *= 1e-6;
+            }
+            for(int i = 0; i < o->ng[t]; i++){
+                if(o->lg[t][i] > -DAQP_INF) o->lg[t][i] *= 1e-6;
+                if(o->ug[t][i] < DAQP_INF) o->ug[t][i] *= 1e-6;
+            }
+        }
+        DAQPWorkspace work; work.settings = NULL;
+        double *z = malloc(g.nz*sizeof(double)), *lam = malloc(g.m*sizeof(double)), *c = malloc(g.m*sizeof(double));
+        double *lb = malloc(g.m*sizeof(double)), *ub = malloc(g.m*sizeof(double)), err[2] = {0, 0};
+        DAQPResult res; res.x = z; res.lam = lam;
+        if(setup_daqp_multistage(o, &work) < 0) continue;
+        ms_solve(&res, &work);
+        for(int pass = 0; pass < 2 && res.exitflag > 0; pass++){
+            if(pass && (daqp_multistage_refine(&work, z) != DAQP_EXIT_OPTIMAL || daqp_multistage_duals(&work, lam, NULL) == 0)) break;
+            constraints(o, z, c, lb, ub);
+            for(int i = 0; i < g.m; i++){
+                if(lam[i] == 0) continue;
+                const double bd = lam[i] > 0 ? ub[i] : lb[i], e = fabs(c[i]-bd)/(DBL_EPSILON*(fabs(bd)+fabs(c[i])+1e-300));
+                if(e > err[pass]) err[pass] = e;
+            }
+        }
+        solved += res.exitflag > 0; // (the small bounds can make it infeasible)
+        if(res.exitflag > 0 && (err[0] < 1e6 || err[1] > 1e3)){
+            ok = 0;
+            printf("test_refine_accuracy %d: exitflag %d, active residuals %.1e -> %.1e (units of rounding)\n", k, res.exitflag, err[0], err[1]);
+        }
+        free_daqp_multistage(&work); free(z); free(lam); free(c); free(lb); free(ub);
+    }
+    return ok && solved >= 10;
+}
+
 int main(int argc, char** argv){
-    int ntests = argc > 1 ? atoi(argv[1]) : 200, fails = 0, compared = 0;
+    int ntests = argc > 1 ? atoi(argv[1]) : 200, fails = 0, compared = 0, refined = 0;
     // Problems with soft constraints whose hard constraints are infeasible are
     // not compared: the infeasibility is then not reliably detected (by dense
     // DAQP either), so only how often it is not is counted
@@ -1442,6 +1490,20 @@ int main(int argc, char** argv){
         // Sensitivities (unavailable or inaccurate with BnB, prox, coupling, F_EQ_GAIN, infeasible hard constraints)
         if(ok && es >= 0 && eo > 0 && !(feat & (F_BIN|F_PSD|F_EQ_GAIN|F_COUPLING|F_EQ_COUPLING)) && hf)
             ok = check_sensitivity(&g, &work, zo, k, (feat & F_EQ_DUP) != 0);
+
+        // Refinement: unsupported after BnB and with prox, else still optimal (and warm-started below)
+        if(ok && es >= 0 && eo > 0 && hf){
+            const int rf = daqp_multistage_refine(&work, zo);
+            if(rf != DAQP_EXIT_OPTIMAL && rf != DAQP_EXIT_UNSUPPORTED) ok = 0;
+            if((work.bnb != NULL || (feat & F_PSD)) && rf != DAQP_EXIT_UNSUPPORTED) ok = 0;
+            if(rf == DAQP_EXIT_OPTIMAL){
+                refined++;
+                daqp_multistage_duals(&work, lam, NULL);
+                solve_dense(&g, zd, &fd, &td); // (the condensed data of kkt_residual)
+                if(kkt_residual(&g, zo, lam) >= KKT_TOL || max_violation(&g, zo) >= 1e-6) ok = 0;
+            }
+            if(!ok) printf("test %d: refinement returned %d (feat %d), KKT or feasibility lost\n", k, rf, feat);
+        }
 
         // Warm start: perturb the fixed components of x_0 and resolve from the
         // previous working set
@@ -1631,7 +1693,8 @@ int main(int argc, char** argv){
     const int bnbobj_ok = test_bnb_objective();
     const int zero_ok = test_zero_inputs();
     const int ncv_ok = test_nonconvex_setup();
-    printf("%d/%d passed (%d with optimal solutions compared)\n", ntests-fails, ntests, compared);
+    const int refine_ok = test_refine_accuracy();
+    printf("%d/%d passed (%d with optimal solutions compared, %d refined)\n", ntests-fails, ntests, compared, refined);
     if(infeas > 0)
         printf("not compared: %d solves with soft constraints and infeasible hard constraints"
                 " (reported as solved: prob %d, dense %d)\n", infeas, wrong_ocp, wrong_dense);
@@ -1646,5 +1709,5 @@ int main(int argc, char** argv){
     if(sens_unavailable > (sens_compared + sens_skipped)/50){ printf("too many unavailable sensitivities\n"); fails++; }
     printf("Sensitivities at a given point: %d compared\n", point_compared);
     printf("Smoothed sensitivities: %d compared with the exact ones, %d degenerate, %d unavailable (weighted factorization)\n", smooth_compared, smooth_degenerate, smooth_unavailable);
-    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !bnbobj_ok || !zero_ok || !ncv_ok;
+    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !bnbobj_ok || !zero_ok || !ncv_ok || !refine_ok || refined < ntests/4;
 }

@@ -69,6 +69,9 @@ int daqp_multistage_update(DAQPWorkspace *work, const int mask);
 // res->x = [x_0; u_0; x_1; ...; x_N]; res->lam (in the order of the constraints): the multipliers of the
 // working set (those of eliminated equalities and of the bounds that fix x_0 are zero, see daqp_multistage_duals)
 void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work);
+// One refinement step of x (res->x, updated) after a solve with exitflag > 0; daqp_multistage_duals gives the
+// refined multipliers. DAQP_EXIT_UNSUPPORTED (nothing changed) otherwise, after BnB, or with prox
+int daqp_multistage_refine(DAQPWorkspace *work, c_float *x);
 // Complete multipliers lam (m) and multipliers of the dynamics pi = [pi_0; ...; pi_{N-1}] (either NULL) of the
 // latest solve, valid until the next update or solve. Returns 0 if there are none (after branch and bound), 2 if the
 // elimination of equalities was found inaccurate (see docs/docs/multistage.md)

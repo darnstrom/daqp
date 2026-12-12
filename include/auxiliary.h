@@ -56,6 +56,9 @@ int daqp_certified_dependency(DAQPWorkspace *work);
 void daqp_compute_CSP(DAQPWorkspace *work);
 void daqp_refine_active(DAQPWorkspace *work);
 void daqp_refine_primal(DAQPWorkspace *work);
+// One refinement step from residuals r[id] = A_id x - b_id of the active rows (soft slacks excluded), computed
+// by the caller. Updates lam_star (scaled) and u; then x += Rinv*du. DAQP_EXIT_UNSUPPORTED: nothing done
+int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du);
 void daqp_solve_working_set(DAQPWorkspace *work);
 void daqp_sub_working_set_rows(DAQPWorkspace *work, const c_float* dlam, c_float* y);
 // Row id of M (a simple bound: of Rinv) times v
