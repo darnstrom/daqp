@@ -15,6 +15,10 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
             work->settings->eq_reduction == DAQP_EQ_REDUCTION_OFF &&
             (res->exitflag = daqp_update_ldp(0,work,work->qp)) < 0)
         return;
+    if(work->state & DAQP_STATE_UPDATE_INFEASIBLE){
+        res->exitflag = DAQP_EXIT_INFEASIBLE;
+        return;
+    }
     // Solve the reduced problem if the equalities are eliminated (unless the
     // latest update found its right-hand side to be infeasible)
     if(DAQP_IS_REDUCED(work) && work->eq->error < 0){

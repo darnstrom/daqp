@@ -350,9 +350,7 @@ int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
             work->n = qp->n;
             work->m = qp->m;
             work->ms = qp->ms;
-            work->qp = qp; // As below (the equality constraints are the same in pq)
-            DAQP_SET_PRESOLVED(work,pq != qp);
-            return DAQP_PRESOLVED_FLAG(flag,pq != qp);
+            goto updated;
         }
     }
     else daqp_eq_deactivate(work);
@@ -363,9 +361,13 @@ int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
         if(qp->f != NULL) mask |= DAQP_UPDATE_v;
     }
     flag = daqp_update_ldp_core(mask,work,pq);
+updated:
     work->qp = qp; // The solution is checked against qp
     DAQP_SET_PRESOLVED(work,pq != qp);
-    return DAQP_PRESOLVED_FLAG(flag,pq != qp);
+    flag = DAQP_PRESOLVED_FLAG(flag,pq != qp);
+    work->state &= ~DAQP_STATE_UPDATE_INFEASIBLE;
+    if(flag == DAQP_EXIT_INFEASIBLE) work->state |= DAQP_STATE_UPDATE_INFEASIBLE;
+    return flag;
 }
 
 int daqp_update_Rinv(DAQPWorkspace *work, const c_float* H, int is_factored){
