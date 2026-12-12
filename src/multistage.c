@@ -2422,6 +2422,34 @@ void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work){
 #endif
 }
 
+int daqp_multistage_refine(DAQPWorkspace *work, c_float *x){
+    DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
+    c_float *r = work->Mu, *du = ow->vlast; // (vlast is free: dz holds the solution, not a product)
+    int i, j, t, k, off, flag;
+    if(!ow->lam_valid || ow->dz_valid || ow->eps > 0) return DAQP_EXIT_UNSUPPORTED; // (no solution in dz)
+    // Residuals of the active constraints at the solution, from the data of the user
+    multistage_eval(ow, 1, r);
+    for(i = 0; i < work->n_active; i++){
+        const int id = work->WS[i], kind = multistage_decode(ow, id, &t, &k), lo = DAQP_IS_LOWER(id);
+        const Stage *S = ow->st+t;
+        r[id] -= (kind == DAQP_MULTISTAGE_BOUND ? (lo ? S->lb : S->ub) :
+                  kind == DAQP_MULTISTAGE_GENERAL ? (lo ? S->lg : S->ug) : (lo ? S->lc : S->uc))[k];
+    }
+    if((flag = daqp_refine_step(work, r, du)) != DAQP_EXIT_OPTIMAL) return flag;
+    // dz <-- solution + T du (simulate is linear for v given), with the solution from x ([x_t; u_t], dz: [u_t; x_t])
+    multistage_simulate(ow, du);
+    for(t = ow->x0free, off = 0; t <= ow->N; off += ow->st[t].nx + ow->st[t].nu, t++){
+        Stage *S = ow->st+t;
+        for(j = 0; j < S->nx; j++) S->dz.pa[S->nu+j] += x[off+j];
+        for(j = 0; j < S->nu; j++) S->dz.pa[j] += x[off+S->nx+j];
+    }
+    if(ow->x0free) for(j = 0; j < ow->st[0].nu; j++) ow->st[0].dz.pa[j] += x[j]; // (its stage: x_0 as inputs)
+    multistage_unpack_x(ow, x, 0);
+    multistage_multipliers(ow, DAQP_EXIT_OPTIMAL, 0); // (the rest of the duals follow on demand)
+    ow->stau = -1;
+    return DAQP_EXIT_OPTIMAL;
+}
+
 int daqp_multistage_duals(DAQPWorkspace *work, c_float *lam, c_float *pi){
     DAQPMultistageWork *ow = (DAQPMultistageWork*)work->Mop->data;
     if(!ow->lam_valid) return 0;

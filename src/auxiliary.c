@@ -909,6 +909,25 @@ void daqp_refine_active(DAQPWorkspace *work){
     work->fval = fval;
 }
 
+int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du){
+    int i, j;
+    const int na = work->n_active;
+    if(na == 0 || work->sing_ind != DAQP_EMPTY_IND) return DAQP_EXIT_UNSUPPORTED;
+    work->reuse_ind = 0; // xldl and zldl are used as scratch
+    for(i = 0; i < na; i++){
+        const int id = work->WS[i];
+        work->xldl[i] = r[id]*(work->scaling != NULL ? work->scaling[id] : 1);
+        if(DAQP_IS_SOFT(id) && DAQP_IS_SLACK_FREE(id))
+            work->xldl[i] -= daqp_soft_residual(work,id,work->lam_star[i]);
+    }
+    daqp_solve_working_set(work); // xldl = dlam
+    for(i = 0; i < na; i++) work->lam_star[i] += work->xldl[i];
+    for(j = 0; j < work->n; j++) du[j] = 0;
+    daqp_sub_working_set_rows(work,work->xldl,du); // du = -M_W'*dlam
+    for(j = 0; j < work->n; j++) work->u[j] += du[j];
+    return DAQP_EXIT_OPTIMAL;
+}
+
 // Residual of active constraint id at x: A_id x - b_id (b the active side)
 static c_float daqp_active_residual(const DAQPWorkspace *work, const int id){
     const DAQPProblem* qp = work->qp;

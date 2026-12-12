@@ -56,6 +56,11 @@ int daqp_certified_dependency(DAQPWorkspace *work);
 void daqp_compute_CSP(DAQPWorkspace *work);
 void daqp_refine_active(DAQPWorkspace *work);
 void daqp_refine_primal(DAQPWorkspace *work);
+// One step of iterative refinement on the working set, from r[id] = A_id x - b_id (indexed by constraint; only the
+// active rows are read; soft slacks excluded) computed by the caller in its own coordinates, which avoids the
+// cancellation in x = Rinv*(u-v). lam_star in the scaled units of daqp_ldp. Corrects lam_star and u, and gives du
+// (x += Rinv*du). Returns DAQP_EXIT_UNSUPPORTED (nothing changed) without a nonsingular working set
+int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du);
 void daqp_solve_working_set(DAQPWorkspace *work);
 void daqp_sub_working_set_rows(DAQPWorkspace *work, const c_float* dlam, c_float* y);
 // Row id of M (a simple bound: of Rinv) times v
