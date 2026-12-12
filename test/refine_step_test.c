@@ -1,11 +1,5 @@
-// daqp_refine_step on SQP-like QPs: a small solution x* (the step), a large
-// gradient f = -H x* - A_W' lam* and large multipliers. Recovering x as
-// Rinv*(u-v) leaves active residuals of about eps*|v| (|v| ~ |f|), i.e. a
-// complementarity error of about eps*|lam|*|f| that does not shrink with x*.
-// One step, from residuals computed in the original coordinates, should bring
-// the active residuals down to the rounding level of those coordinates.
-// Hard rows, and soft rows with quadratic (w = 0) and L1 (free and fixed
-// slack) penalties.
+// daqp_refine_step on SQP-like QPs (small x, large gradient and multipliers), where x = Rinv*(u-v)
+// leaves active residuals of about eps*|v|. Hard, quadratic soft and L1 soft rows.
 #include "api.h"
 #include "auxiliary.h"
 #include "constants.h"
@@ -75,10 +69,10 @@ int main(int argc, char **argv){
         if(setup_daqp(&qp, &work, &st) < 0){ fails++; continue; }
         work.settings->w_soft = 0;
         if(nsoft > 0){ daqp_allocate_soft_weights(&work); daqp_set_soft_weights(&work, rho, rho, w, w); }
-        // Solve the LDP and recover x as an interface does (without daqp_refine_primal)
+        // Solve the LDP and recover x as acados does
         int ok = daqp_ldp(&work) > 0 && work.n_active == k;
         for(int i = 0; ok && i < work.n_active; i++) ok = work.WS[i] < k;
-        if(!ok){ free_daqp_workspace(&work); free_daqp_ldp(&work); continue; } // (another active set)
+        if(!ok){ free_daqp_workspace(&work); free_daqp_ldp(&work); continue; }
         used++;
         for(int j = 0; j < n; j++) x[j] = work.u[j]-work.v[j];
         daqp_apply_Rinv(&work, x);
@@ -86,7 +80,7 @@ int main(int argc, char **argv){
         for(int i = 0; i < work.n_active; i++) lam[work.WS[i]] = work.lam_star[i]*work.scaling[work.WS[i]];
         const double before = rel_residual(n, m, A, bu, x, lam, rho, w, nsoft, k);
 
-        // One refinement step, from the residual in the original coordinates
+        // One refinement step
         for(int i = 0; i < m; i++){ double v = -bu[i]; for(int j = 0; j < n; j++) v += A[i*n+j]*x[j]; r[i] = v; }
         if(daqp_refine_step(&work, r, du) != DAQP_EXIT_OPTIMAL){ fails++; printf("test %d: step declined\n", t); }
         daqp_apply_Rinv(&work, du);

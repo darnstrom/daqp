@@ -1,10 +1,5 @@
-// daqp_multistage_refine on SQP-like OCP QPs: large linear costs (gamma) and
-// small bounds (delta), so that the solution is at the bounds with multipliers
-// of size gamma. The solution z_lqr + dz then has active residuals of about
-// eps*gamma (complementarity eps*gamma^2), which two refinement steps bring
-// down to the rounding level of x and the bounds. Hard and soft constraints,
-// fixed and free x_0. Also checks that a warm-started solve after the
-// refinement is unaffected.
+// daqp_multistage_refine on SQP-like OCP QPs (large costs, small bounds). Hard and soft constraints, fixed and
+// free x_0; also checks that a warm-started solve afterwards is unaffected.
 #include "multistage.h"
 #include "constants.h"
 #include <stdio.h>
@@ -82,7 +77,7 @@ int main(int argc, char **argv){
             if(pass == 1) for(int s = 0; s < 2; s++)
                 if(daqp_multistage_refine(&work, x) != DAQP_EXIT_OPTIMAL){ printf("test %d: refinement declined\n", it); fails++; }
             daqp_multistage_duals(&work, lam, NULL);
-            // comp: |lam_i| * |c_i(x) - bound - slack| over constraints with nonzero multiplier (long double)
+            // Active residuals, in units of their rounding level
             long double cmax = 0; int id = 0, off = 0;
             for(int t = 0; t <= N; t++){
                 const int n = nxv[t] + nuv[t];
@@ -97,7 +92,7 @@ int main(int argc, char **argv){
                     v -= lam[id] > 0 ? bu : bl;
                     long double mag = fabs(lam[id] > 0 ? bu : bl) + delta;
                     if(sense[id] & DAQP_SOFT){ v -= rho[id]*lam[id]; mag += fabs(rho[id]*lam[id]); }
-                    if(fabsl(v)/(DBL_EPSILON*mag) > cmax) cmax = fabsl(v)/(DBL_EPSILON*mag); // (in units of rounding)
+                    if(fabsl(v)/(DBL_EPSILON*mag) > cmax) cmax = fabsl(v)/(DBL_EPSILON*mag);
                 }
                 off += n;
             }
@@ -108,7 +103,7 @@ int main(int argc, char **argv){
         if(comp[1] > mx1) mx1 = comp[1];
         if(comp[1] > 1e3){ fails++; if(fails <= 5) printf("test %d (gamma %.0e, delta %.0e, soft %d, x0free %d): residual %.1e -> %.1e eps-units\n",
                 it, gamma, delta, soft, x0free, comp[0], comp[1]); }
-        // A warm-started solve of the same data after the refinement: the same (unrefined) solution
+        // Warm-started re-solve: the same (unrefined) solution
         if(daqp_multistage_update(&work, 0) < 0){ fails++; printf("test %d: update failed\n", it); }
         daqp_multistage_solve(&res, &work);
         double dx = 0;

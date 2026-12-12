@@ -913,7 +913,7 @@ int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du){
     int i, j;
     const int na = work->n_active;
     if(na == 0 || work->sing_ind != DAQP_EMPTY_IND) return DAQP_EXIT_UNSUPPORTED;
-    work->reuse_ind = 0; // xldl and zldl are used as scratch
+    work->reuse_ind = 0; // xldl, zldl: scratch
     for(i = 0; i < na; i++){
         const int id = work->WS[i];
         work->xldl[i] = r[id]*(work->scaling != NULL ? work->scaling[id] : 1);
