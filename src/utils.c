@@ -1098,11 +1098,11 @@ int daqp_lu(c_float* A, int* P, int n) {
         P[pivot] = tempP;
 
         // Elimination
+        const c_float* Ai = A + i*n;
         for (int j = i + 1; j < n; j++) {
-            A[j * n + i] /= A[i * n + i]; // Store multiplier in L part
-            for (int k = i + 1; k < n; k++) {
-                A[j * n + k] -= A[j * n + i] * A[i * n + k];
-            }
+            c_float* Aj = A + j*n;
+            const c_float l = Aj[i] /= Ai[i]; // Store multiplier in L part
+            for (int k = i + 1; k < n; k++) Aj[k] -= l*Ai[k];
         }
     }
     return 0;
