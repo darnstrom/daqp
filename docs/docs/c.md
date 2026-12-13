@@ -76,18 +76,21 @@ the problem re-solved without any additional allocation:
 // Update the cost vector and re-solve
 double f_new[2] = {-1, 0};
 qp.f = f_new;
-daqp_update_ldp(DAQP_UPDATE_v, &work, &qp);  // DAQP_UPDATE_v recomputes v = R'\f
-daqp_solve(&result, &work);
+result.exitflag = daqp_update_ldp(DAQP_UPDATE_v, &work, &qp);
+if (result.exitflag >= 0)
+    daqp_solve(&result, &work);
 ```
+
+Check the return value from `daqp_update_ldp` before solving. A negative value reports an update error, such as `DAQP_EXIT_INFEASIBLE` for contradictory bounds. Correct the input and update the workspace before attempting another solve.
 
 If `H` or `A` changes, its transformed working-set factorization must be
 rebuilt. To reuse the complete state from the preceding solve (i.e., for warm starting), point the problem at the workspace sense before updating:
 
 ```c
 qp.sense = work.sense;
-daqp_update_ldp(DAQP_UPDATE_Rinv | DAQP_UPDATE_M |
-                DAQP_UPDATE_v | DAQP_UPDATE_d |
-                DAQP_UPDATE_sense, &work, &qp);
+result.exitflag = daqp_update_ldp(DAQP_UPDATE_Rinv | DAQP_UPDATE_M |
+                                  DAQP_UPDATE_v | DAQP_UPDATE_d |
+                                  DAQP_UPDATE_sense, &work, &qp);
 ```
 
 Passing a separate `qp.sense` array with `DAQP_UPDATE_sense` instead replaces
