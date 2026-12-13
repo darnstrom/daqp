@@ -6,7 +6,7 @@
 
 // Max pivots to repair a working set whose KKT point is not a solution
 #ifndef DAQP_AVI_MAX_REPAIR
-#define DAQP_AVI_MAX_REPAIR 4
+#define DAQP_AVI_MAX_REPAIR 64
 #endif
 
 // A cold start from -H^{-1}f is skipped if its constraint violation exceeds this
@@ -14,6 +14,39 @@
 #ifndef DAQP_AVI_COLD_FAR
 #define DAQP_AVI_COLD_FAR ((c_float)1.0)
 #endif
+
+static const c_float* daqp_avi_hinv_row(DAQPWorkspace* work, const int row);
+static c_float daqp_avi_arow_dot(const DAQPWorkspace* work, const int r, const c_float* y);
+
+// The added constraint l is dependent on the working set: a_l = A_W'alpha. Replace it by the
+// constraint in W whose multiplier first changes sign along lam_W - t*s_l*alpha (dual simplex
+// ratio test). Returns 0 if no constraint in W blocks.
+static int daqp_avi_exchange(DAQPWorkspace* work, const int l, const int l_upper){
+    DAQPAVI* avi = work->avi;
+    const int nAS = work->n_active, n = work->n;
+    c_float *u = avi->xtemp, *alpha = avi->Hx, tmin = DAQP_INF;
+    int i, j, rm = -1;
+    if(avi->kkt_nAS != nAS) return 0;
+    for(i = 0; i < nAS; i++) if(avi->kkt_WS[i] != work->WS[i]) return 0;
+    const c_float* Yl = daqp_avi_hinv_row(work, l);
+    for(i = 0; i < nAS; i++) u[i] = daqp_avi_arow_dot(work, work->WS[i], Yl);
+    if(avi->Sinv_valid)
+        for(i = 0; i < nAS; i++) for(j = 0, alpha[i] = 0; j < nAS; j++) alpha[i] += avi->Sinv[i*n+j]*u[j];
+    else daqp_lu_solve(avi->kkt_buffer, avi->P_S, u, alpha, nAS);
+    for(i = 0; i < nAS; i++){
+        if(DAQP_IS_IMMUTABLE(work->WS[i])) continue;
+        const c_float sgn = DAQP_IS_LOWER(work->WS[i]) ? -1 : 1;
+        const c_float rate = (l_upper ? 1 : -1)*sgn*alpha[i]; // decrease of sgn*lam_i per unit t
+        if(rate <= 1e-12) continue;
+        const c_float t = sgn*work->lam_star[i]/rate;
+        if(t < tmin){ tmin = t; rm = i; }
+    }
+    if(rm < 0) return 0;
+    daqp_remove_constraint(work, rm);
+    if(l_upper) DAQP_SET_UPPER(l); else DAQP_SET_LOWER(l);
+    daqp_add_constraint(work, l, l_upper ? 1.0 : -1.0);
+    return work->sing_ind == DAQP_EMPTY_IND;
+}
 
 // Pivot on violations of the KKT point from daqp_solve_avi_kkt until it is optimal
 static int daqp_avi_repair(DAQPWorkspace* work, const int max_pivots, int* pivots){
@@ -26,7 +59,11 @@ static int daqp_avi_repair(DAQPWorkspace* work, const int max_pivots, int* pivot
             if(avi->viol & 1) DAQP_SET_UPPER(avi->viol >> 1); else DAQP_SET_LOWER(avi->viol >> 1);
             daqp_add_constraint(work, avi->viol >> 1, (avi->viol & 1) ? 1.0 : -1.0);
         }
-        if(work->sing_ind != DAQP_EMPTY_IND) break; // (daqp_ldp drops the dependent constraint)
+        if(work->sing_ind != DAQP_EMPTY_IND){ // Dependent: exchange it with a constraint in W
+            if(avi->viol < 0) break; // (daqp_ldp drops the dependent constraint)
+            daqp_drop_singular_last(work);
+            if(!daqp_avi_exchange(work, avi->viol >> 1, avi->viol & 1)) break;
+        }
         daqp_solve_avi_kkt(work);
         optimal = daqp_check_optimal_avi(work);
     }
@@ -83,6 +120,7 @@ int daqp_solve_avi(DAQPWorkspace *work) {
     int terminate_limit = 1;
     int retry_requested = 0;
     c_float minimum_newton_residual = DAQP_INF;
+    int keep_x = 0;
 
     work->outer_iter = 0;
     avi->Hinv_f_valid = 0;
@@ -103,11 +141,13 @@ int daqp_solve_avi(DAQPWorkspace *work) {
             return 1;
         }
         for(i = 0; i < work->n_active; i++) work->lam_star[i] = avi->lam_buffer[i];
+        keep_x = warm; // Start DR from the KKT point of the repair (if finite)
+        for(i = 0; keep_x && i < n; i++) keep_x = isfinite(avi->x[i]);
     }
 
     // Initial avi iterate (a cold start restarts at the projection of -H^{-1}f)
     int restart = daqp_avi_cold_start(work);
-    if(!restart) for(i=0; i < work->n; i++) work->avi->x[i] = work->x[i];
+    if(!restart && !keep_x) for(i=0; i < work->n; i++) work->avi->x[i] = work->x[i];
 
     // Start the iterations
     // TODO iter_limit should be the for tot_iter...
@@ -242,6 +282,79 @@ static const c_float* daqp_avi_hinv_row(DAQPWorkspace* work, const int row){
     return Yi;
 }
 
+// a_r' y (a_r = e_r for a simple bound)
+static c_float daqp_avi_arow_dot(const DAQPWorkspace* work, const int r, const c_float* y){
+    if(r < work->ms) return y[r];
+    const c_float* a = work->qp->A + (size_t)(r-work->ms)*work->n;
+    c_float sum = 0;
+    for(int k = 0; k < work->n; k++) sum += a[k]*y[k];
+    return sum;
+}
+
+// Update Sinv (and kkt_raw_old) when WS is kkt_WS with one constraint appended or one removed
+// (the orders DAQP uses on add/remove). Returns 0 if S must be formed from scratch.
+static int daqp_avi_update_Sinv(DAQPWorkspace* work, const int* WS, const int nAS){
+    DAQPAVI* avi = work->avi;
+    const int n = work->n, old = avi->kkt_nAS;
+    c_float *B = avi->Sinv, *R = avi->kkt_raw_old, *u = avi->xtemp, *v = avi->Hx, *p = avi->unit;
+    int i, j, r;
+    if(old < 0) return 0;
+    if(!avi->Sinv_valid){ // Form Sinv from the LU factors of S
+        for(j = 0; j < old; j++){
+            for(i = 0; i < old; i++) p[i] = (i == j);
+            daqp_lu_solve(avi->kkt_buffer, avi->P_S, p, u, old);
+            for(i = 0; i < old; i++) B[i*n+j] = u[i];
+        }
+        avi->Sinv_valid = 1;
+    }
+    for(r = 0; r < nAS && r < old && WS[r] == avi->kkt_WS[r]; r++);
+    if(nAS == old+1 && r == old){ // Append l: bordered inverse
+        const int l = WS[old];
+        const c_float* Yl = daqp_avi_hinv_row(work, l);
+        const c_float sll = daqp_avi_arow_dot(work, l, Yl);
+        c_float d = sll, dabs = fabs(sll);
+        for(i = 0; i < old; i++){
+            u[i] = daqp_avi_arow_dot(work, WS[i], Yl);                       // S[i][l]
+            v[i] = daqp_avi_arow_dot(work, l, daqp_avi_hinv_row(work, WS[i])); // S[l][i]
+        }
+        for(i = 0; i < old; i++) // p = B*u, d = S[l][l] - v'*B*u
+            for(j = 0, p[i] = 0; j < old; j++) p[i] += B[i*n+j]*u[j];
+        for(i = 0; i < old; i++) d -= v[i]*p[i];
+        if(!(fabs(d) > 1e-10*(dabs > 1 ? dabs : 1))) return 0;
+        for(j = 0; j < old; j++){ // B[old][:] = -v'*B/d
+            c_float q = 0;
+            for(i = 0; i < old; i++) q += v[i]*B[i*n+j];
+            B[old*n+j] = -q/d;
+        }
+        for(i = 0; i < old; i++){
+            for(j = 0; j < old; j++) B[i*n+j] -= p[i]*B[old*n+j];
+            B[i*n+old] = -p[i]/d;
+            R[i*n+old] = u[i]; R[old*n+i] = v[i];
+        }
+        B[old*n+old] = 1/d;
+        R[old*n+old] = sll;
+        avi->kkt_WS[old] = l;
+    }
+    else if(nAS == old-1){ // Remove row/column r: Schur complement of the inverse
+        for(i = r; i < nAS; i++) if(WS[i] != avi->kkt_WS[i+1]) return 0;
+        const c_float brr = B[r*n+r];
+        if(!(fabs(brr) > 1e-12)) return 0;
+        for(j = 0; j < old; j++){ u[j] = B[r*n+j]; v[j] = B[j*n+r]/brr; }
+        for(i = 0; i < old; i++){
+            if(i == r) continue;
+            for(j = 0; j < old; j++){
+                if(j == r) continue;
+                B[(i-(i>r))*n+j-(j>r)] = B[i*n+j] - v[i]*u[j];
+                R[(i-(i>r))*n+j-(j>r)] = R[i*n+j];
+            }
+        }
+        for(i = r; i < nAS; i++) avi->kkt_WS[i] = avi->kkt_WS[i+1];
+    }
+    else return 0;
+    avi->kkt_nAS = nAS;
+    return 1;
+}
+
 void daqp_solve_avi_kkt(DAQPWorkspace* work) {
     DAQPAVI* avi = work->avi;
     int i, j, k, disp,row_idx;
@@ -258,6 +371,7 @@ void daqp_solve_avi_kkt(DAQPWorkspace* work) {
     // Form and factorize S = A_WS * H^-1 * A_WS^T (unless cached for this WS)
     int reuse = (avi->kkt_nAS == nAS);
     for (i = 0; reuse && i < nAS; i++) reuse = (avi->kkt_WS[i] == WS[i]);
+    if(!reuse) reuse = daqp_avi_update_Sinv(work, WS, nAS);
     if(!reuse){
         int has_soft = 0;
         // Reuse entries of S for constraints that were in the previous working set
@@ -272,13 +386,7 @@ void daqp_solve_avi_kkt(DAQPWorkspace* work) {
                     sum = avi->kkt_raw_old[pos[j]*n + pos[i]];
                 else{
                     if(Yi == NULL) Yi = daqp_avi_hinv_row(work, WS[i]);
-                    row_idx = WS[j];
-                    if(row_idx < work->ms) // Simple bound
-                        sum = Yi[row_idx];
-                    else{ // General constraint
-                        const c_float* a_j = work->qp->A + (size_t)(row_idx-work->ms)*n;
-                        for (k = 0, sum = 0.0; k < n; k++) sum += a_j[k]*Yi[k];
-                    }
+                    sum = daqp_avi_arow_dot(work, WS[j], Yi);
                 }
                 avi->kkt_raw[j*n + i] = sum;
                 S[j * nAS + i] = sum;
@@ -291,6 +399,7 @@ void daqp_solve_avi_kkt(DAQPWorkspace* work) {
         }
         c_float* swp = avi->kkt_raw; avi->kkt_raw = avi->kkt_raw_old; avi->kkt_raw_old = swp;
         daqp_lu(S, avi->P_S, nAS);
+        avi->Sinv_valid = 0;
         for (i = 0; i < nAS; i++) avi->kkt_WS[i] = WS[i];
         avi->kkt_nAS = has_soft ? -1 : nAS; // (soft weights may change)
     }
@@ -329,7 +438,10 @@ void daqp_solve_avi_kkt(DAQPWorkspace* work) {
     }
 
     // Get lambda by solving S * lambda = rhs
-    daqp_lu_solve(S, avi->P_S, rhs, lambda, nAS);
+    if(avi->Sinv_valid)
+        for (i = 0; i < nAS; i++)
+            for (j = 0, lambda[i] = 0; j < nAS; j++) lambda[i] += avi->Sinv[i*n+j]*rhs[j];
+    else daqp_lu_solve(S, avi->P_S, rhs, lambda, nAS);
 
     // x = -H^-1 f - sum_j lambda_j H^-1 a_j
     for (i = 0; i < n; i++) x[i] = -temp[i];
@@ -350,39 +462,29 @@ void daqp_solve_avi_kkt(DAQPWorkspace* work) {
 }
 
 
+// Check the KKT point; if it is not optimal, avi->viol is the most violated constraint (duals first)
 int daqp_check_optimal_avi(DAQPWorkspace* work){
-    int i,j,disp;
+    int i, j;
+    c_float v, worst = 0;
     if(work->avi->kkt_inexact) return 0;
-    c_float dual_tol = work->settings->dual_tol;
-    c_float primal_tol = work->settings->primal_tol;
-    // First check dual variables
-    for(i=0; i < work->n_active; i++){
+    const c_float dual_tol = work->settings->dual_tol, primal_tol = work->settings->primal_tol;
+    for(i = 0; i < work->n_active; i++){
         if(DAQP_IS_IMMUTABLE(work->WS[i])) continue;
-        if(DAQP_IS_LOWER(work->WS[i])){
-            if(work->lam_star[i] > dual_tol){ work->avi->viol = -1-i; return 0; }
-        }
-        else{
-            if(work->lam_star[i] < -dual_tol){ work->avi->viol = -1-i; return 0; }
-        }
+        v = DAQP_IS_LOWER(work->WS[i]) ? work->lam_star[i] : -work->lam_star[i];
+        if(v > dual_tol && v > worst){ worst = v; work->avi->viol = -1-i; }
     }
-    // Simple constraints
-    for(i=0; i < work->ms; i++){
+    if(worst > 0) return 0;
+    for(i = 0; i < work->m; i++){
         if(DAQP_IS_ACTIVE(i)) continue;
-        if(work->avi->x[i] > work->qp->bupper[i] + primal_tol){ work->avi->viol = 2*i+1; return 0; }
-        if(work->avi->x[i] < work->qp->blower[i] - primal_tol){ work->avi->viol = 2*i; return 0; }
-    }
-
-    // General constraints
-    for(disp=0; i < work->m; i++){
-        if(DAQP_IS_ACTIVE(i)){
-            disp += work->n;
-            continue;
+        c_float ax = i < work->ms ? work->avi->x[i] : 0;
+        if(i >= work->ms){
+            const c_float* a = work->qp->A + (size_t)(i-work->ms)*work->n;
+            for(j = 0; j < work->n; j++) ax += a[j]*work->avi->x[j];
         }
-        c_float Ax = 0.0;
-        for(j=0; j < work->n; j++) Ax += work->qp->A[disp++]*work->avi->x[j];
-        if(Ax > work->qp->bupper[i] + primal_tol){ work->avi->viol = 2*i+1; return 0; }
-        if(Ax < work->qp->blower[i] - primal_tol){ work->avi->viol = 2*i; return 0; }
+        v = ax - work->qp->bupper[i];
+        if(v > primal_tol && v > worst){ worst = v; work->avi->viol = 2*i+1; }
+        v = work->qp->blower[i] - ax;
+        if(v > primal_tol && v > worst){ worst = v; work->avi->viol = 2*i; }
     }
-    // All checks passed -> optimal KKT point found
-    return 1;
+    return worst == 0;
 }

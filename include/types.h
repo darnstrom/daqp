@@ -155,6 +155,8 @@ typedef struct{
     c_float* lam_buffer; // Duals saved during the KKT shortcut
 
     c_float rho;
+    c_float* Sinv; // Inverse of S for kkt_WS (stride n), updated by rank-one changes
+    int Sinv_valid; // (formed from the LU of S when first updated)
 }DAQPAVI;
 
 /*
