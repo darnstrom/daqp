@@ -541,6 +541,7 @@ void allocate_daqp_avi(DAQPAVI* avi, const int n){
     avi->HinvAT = NULL;
     avi->HinvAT_valid = NULL;
     avi->HinvAT_m = avi->HinvAT_n = 0;
+    avi->Sinv = malloc(n*n*sizeof(c_float));
 
     // Allocate iterate (maybe reuse from normal workspace...)
     avi->Hx = malloc(n*sizeof(c_float));
@@ -605,6 +606,7 @@ void free_daqp_avi(DAQPWorkspace* work){
 
         free(work->avi->HinvAT);
         free(work->avi->HinvAT_valid);
+        free(work->avi->Sinv);
 
         free(work->avi->Hx);
         free(work->avi->x);
