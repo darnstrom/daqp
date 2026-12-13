@@ -5,6 +5,9 @@
 #include <math.h>
 
 // Max pivots to repair a working set whose KKT point is not a solution
+#ifndef DAQP_AVI_MAX_GROWTH
+#define DAQP_AVI_MAX_GROWTH 1e3 // Form S from scratch rather than update Sinv with a pivot this much smaller
+#endif
 #ifndef DAQP_AVI_MAX_REPAIR
 #define DAQP_AVI_MAX_REPAIR 64
 #endif
@@ -321,6 +324,7 @@ static int daqp_avi_update_Sinv(DAQPWorkspace* work, const int* WS, const int nA
             for(j = 0, p[i] = 0; j < old; j++) p[i] += B[i*n+j]*u[j];
         for(i = 0; i < old; i++) d -= v[i]*p[i];
         if(!(fabs(d) > 1e-10*(dabs > 1 ? dabs : 1))) return 0;
+        if(dabs > DAQP_AVI_MAX_GROWTH*fabs(d)) return 0; // (the update would amplify errors in Sinv)
         for(j = 0; j < old; j++){ // B[old][:] = -v'*B/d
             c_float q = 0;
             for(i = 0; i < old; i++) q += v[i]*B[i*n+j];
