@@ -327,7 +327,7 @@ static int daqp_update_ldp_core(int mask, DAQPWorkspace *work, DAQPProblem* qp){
 // fixed) mean that the mixed-integer problem is infeasible
 #define DAQP_PRESOLVED_FLAG(flag,presolved) (((presolved) && (flag) == DAQP_EXIT_OVERDETERMINED_INITIAL) ?\
         DAQP_EXIT_INFEASIBLE : (flag))
-int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
+static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     int i, flag;
     DAQPProblem* pq;
     const int was_reduced = DAQP_IS_REDUCED(work);
@@ -350,7 +350,9 @@ int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
             work->n = qp->n;
             work->m = qp->m;
             work->ms = qp->ms;
-            goto updated;
+            work->qp = qp; // As below (the equality constraints are the same in pq)
+            DAQP_SET_PRESOLVED(work,pq != qp);
+            return DAQP_PRESOLVED_FLAG(flag,pq != qp);
         }
     }
     else daqp_eq_deactivate(work);
@@ -361,12 +363,18 @@ int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
         if(qp->f != NULL) mask |= DAQP_UPDATE_v;
     }
     flag = daqp_update_ldp_core(mask,work,pq);
-updated:
     work->qp = qp; // The solution is checked against qp
     DAQP_SET_PRESOLVED(work,pq != qp);
-    flag = DAQP_PRESOLVED_FLAG(flag,pq != qp);
-    work->state &= ~DAQP_STATE_UPDATE_INFEASIBLE;
-    if(flag == DAQP_EXIT_INFEASIBLE) work->state |= DAQP_STATE_UPDATE_INFEASIBLE;
+    return DAQP_PRESOLVED_FLAG(flag,pq != qp);
+}
+
+// A failed update leaves the workspace describing the previous problem, so it is
+// marked for daqp_solve to redo it before solving (what failed is still pending,
+// see daqp_update_ldp_core), which reports its exit flag if it fails again
+int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
+    const int flag = update_ldp_qp(mask,work,qp);
+    if(flag < 0) work->state |= DAQP_STATE_UPDATE_FAILED;
+    else work->state &= ~DAQP_STATE_UPDATE_FAILED;
     return flag;
 }
 

@@ -52,6 +52,25 @@ static int check_bound_update(c_float h11){
                 flag, res.exitflag);
         failed = 1;
     }
+
+    // Corrected in place (without an update): the solve redoes the failed update
+    bl[0] = 3;
+    daqp_update_ldp(DAQP_UPDATE_d, &work, &qp);
+    bl[0] = 1;
+    daqp_solve(&res, &work);
+    if(res.exitflag != DAQP_EXIT_OPTIMAL || fabs(x[0] + x[1] - 2) > 1e-5){
+        printf("Expected an optimal solve after correcting bounds in place, got %d\n", res.exitflag);
+        failed = 1;
+    }
+
+    // Other failed updates are reported with their own exit flag
+    H[3] = -1;
+    flag = daqp_update_ldp(DAQP_UPDATE_Rinv, &work, &qp);
+    daqp_solve(&res, &work);
+    if(flag != DAQP_EXIT_NONCONVEX || res.exitflag != DAQP_EXIT_NONCONVEX){
+        printf("Expected a nonconvex update and solve, got update %d and solve %d\n", flag, res.exitflag);
+        failed = 1;
+    }
     free_daqp_workspace(&work);
     free_daqp_ldp(&work);
     return failed;
