@@ -147,13 +147,26 @@ int daqp_retry_avi_with_reduced_rho(DAQPWorkspace* work){
     return 1;
 }
 
+#ifndef DAQP_ASSUME_VALID
 // A zero row is infeasible if its bounds cross (unless it is immutable, as in
-// daqp_check_bounds), or if 0 is outside its bounds (unless it is soft or ignored)
+// daqp_check_bounds), or if 0 is outside its bounds (unless that side is soft,
+// or the row is ignored)
 static int daqp_zero_row_infeasible(DAQPWorkspace* work, int i, const c_float* bupper, const c_float* blower){
     const int s = DAQP_ZERO_ROW_SENSE(work->sense[i]);
     if(bupper[i]-blower[i] < -work->settings->primal_tol && !(s & DAQP_IMMUTABLE)) return 1;
-    return (bupper[i] < -work->settings->zero_tol || blower[i] > work->settings->zero_tol) &&
-        (s & (DAQP_IMMUTABLE | DAQP_ACTIVE)) != DAQP_IMMUTABLE && !(s & DAQP_SOFT);
+    if((s & (DAQP_IMMUTABLE | DAQP_ACTIVE)) == DAQP_IMMUTABLE) return 0;
+    return (bupper[i] < -work->settings->zero_tol && (!(s & DAQP_SOFT) || daqp_soft_rho_side(work,i,0) <= 0)) ||
+           (blower[i] >  work->settings->zero_tol && (!(s & DAQP_SOFT) || daqp_soft_rho_side(work,i,1) <= 0));
+}
+#endif
+
+static void daqp_copy_sense(DAQPWorkspace *work, const DAQPProblem *qp, const int keep_zero){
+    int i;
+    for(i = 0; i < qp->m; i++){
+        const int s = qp->sense == NULL ? 0 : qp->sense[i];
+        work->sense[i] = (keep_zero && i >= qp->ms && (work->sense[i] & DAQP_ZERO_ROW))
+            ? DAQP_ZERO_ROW_MARK(DAQP_ZERO_ROW_SENSE(s)) : s;
+    }
 }
 
 /*
@@ -179,14 +192,10 @@ static int daqp_update_ldp_core(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     work->m = qp->m;
     work->ms = qp->ms;
 
-    // Update constraint sense
+    // Update constraint sense (preserve DAQP_ZERO_ROW when M is not updated)
     if(mask&DAQP_UPDATE_sense){
-        if(work->qp->sense == NULL) // Assume all constraints are "normal" inequality constraints
-            for(i=0;i<work->m;i++) work->sense[i] = 0;
-        else{
-            for(i=0;i<work->m;i++) work->sense[i] = qp->sense[i];
-            do_activate = 1;
-        }
+        daqp_copy_sense(work, qp, !(mask & DAQP_UPDATE_M));
+        if(qp->sense != NULL) do_activate = 1;
     }
 
     // A new A might make zero rows nonzero => restore their sense
@@ -328,17 +337,15 @@ static int daqp_update_ldp_core(int mask, DAQPWorkspace *work, DAQPProblem* qp){
 #define DAQP_PRESOLVED_FLAG(flag,presolved) (((presolved) && (flag) == DAQP_EXIT_OVERDETERMINED_INITIAL) ?\
         DAQP_EXIT_INFEASIBLE : (flag))
 static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
-    int i, flag;
+    int flag;
     DAQPProblem* pq;
     const int was_reduced = DAQP_IS_REDUCED(work);
     daqp_eq_restore(work);
     work->qp = qp;
     // The constraint states are indexed by qp, also while its equality
     // constraints are eliminated
-    if(mask&DAQP_UPDATE_sense && qp->sense != work->sense){
-        if(qp->sense == NULL) for(i = 0; i < qp->m; i++) work->sense[i] = 0;
-        else for(i = 0; i < qp->m; i++) work->sense[i] = qp->sense[i];
-    }
+    if(mask&DAQP_UPDATE_sense && qp->sense != work->sense)
+        daqp_copy_sense(work, qp, !(mask & DAQP_UPDATE_M) && !(work->state & DAQP_UPDATE_M));
     // A mixed-integer problem is presolved into a copy that the LDP (and the elimination
     // of its equalities) is formed from (all of it, since the tightenings depend on all
     // of the data). The equality constraints are the same in the copy
@@ -875,6 +882,7 @@ int daqp_check_unconstrained(DAQPWorkspace* work, const int mask){
     int feasible = 1;
     const int n = work->n;
     const c_float primal_tol = work->settings->primal_tol;
+    const c_float zero_tol = work->settings->zero_tol;
 
     // Compute x_unc stored temporarily in work->x.
     swp_ptr = work->x; work->u = work->xold; work->x = work->xold; work->xold = swp_ptr;
@@ -912,6 +920,11 @@ int daqp_check_unconstrained(DAQPWorkspace* work, const int mask){
         work->dlower[i] = work->qp->blower[i] - sum;
         if(work->dupper[i] < -primal_tol || work->dlower[i] > primal_tol)
             feasible = 0;
+        else if(feasible && (work->dupper[i] < -zero_tol || work->dlower[i] > zero_tol)){
+            c_float norm2 = 0.0;
+            for(j = 0; j < n; j++) norm2 += work->qp->A[disp-n+j]*work->qp->A[disp-n+j];
+            if(norm2 < zero_tol) feasible = 0;
+        }
     }
     if(feasible){
         reset_daqp_workspace(work);

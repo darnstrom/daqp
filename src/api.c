@@ -627,6 +627,8 @@ void daqp_extract_result(DAQPResult* res, DAQPWorkspace* work){
     // Extract primal solution
     for(i=0;i<work->n;i++) res->x[i] = work->x[i];
 
+    res->soft_slack = work->soft_slack;
+
     // The dual solution and the objective are only well-defined when a
     // solution has been found (they are left untouched otherwise)
     if(res->exitflag > 0){
@@ -649,21 +651,49 @@ void daqp_extract_result(DAQPResult* res, DAQPWorkspace* work){
         }
 
         // Shift back function value
-        if(work->v != NULL &&
-                (work->avi == NULL || work->avi->is_symmetric) &&
-                (work->Rinv != NULL || work->RinvD != NULL)){ // QP or symmetric AVI
+        const int is_qp = (work->avi == NULL || work->avi->is_symmetric) &&
+            (work->Rinv != NULL || work->RinvD != NULL);
+        if(is_qp){ // QP or symmetric AVI
             res->fval = work->fval;
-            for(i=0;i<work->n;i++) res->fval-=work->v[i]*work->v[i];
+            if(work->v != NULL)
+                for(i=0;i<work->n;i++) res->fval-=work->v[i]*work->v[i];
             res->fval *=0.5;
         }
         else if(work->qp != NULL && work->qp->f != NULL ){ // LP
             res->fval = 0;
             for(i=0;i<work->n;i++) res->fval+=work->qp->f[i]*work->x[i];
         }
+
+        // Account for violated soft zero rows omitted from the LDP
+        if(work->qp != NULL && !DAQP_IS_HIERARCHICAL(work)){
+            c_float zfval = 0, zslack = 0;
+            for(i = work->ms; i < work->m; i++){
+                if(!(work->sense[i] & DAQP_ZERO_ROW)) continue;
+                const int s = DAQP_ZERO_ROW_SENSE(work->sense[i]);
+                if(!(s & DAQP_SOFT) || (s & (DAQP_IMMUTABLE | DAQP_ACTIVE)) == DAQP_IMMUTABLE) continue;
+                const int lower = work->qp->blower[i] > 0;
+                const c_float v = lower ? work->qp->blower[i] : -work->qp->bupper[i];
+                if(v <= 0) continue;
+                const c_float rho = daqp_soft_rho_side(work, i, lower);
+                if(rho <= 0){
+                    if(v > work->settings->zero_tol){ res->exitflag = DAQP_EXIT_INFEASIBLE; break; }
+                    continue;
+                }
+                const c_float w = daqp_soft_w_side(work, i, lower);
+                if(res->lam != NULL) res->lam[i] = lower ? -(w + v/rho) : (w + v/rho);
+                zfval += w*v + (c_float)0.5*v*v/rho;
+                if(v > zslack) zslack = v;
+            }
+            if(res->exitflag > 0){
+                if(is_qp) res->fval += zfval;
+                if(zslack > res->soft_slack) res->soft_slack = zslack;
+                if(zslack > work->settings->primal_tol && res->exitflag == DAQP_EXIT_OPTIMAL)
+                    res->exitflag = DAQP_EXIT_SOFT_OPTIMAL;
+            }
+        }
     }
 
     // info
-    res->soft_slack = work->soft_slack;
     res->iter = work->iterations;
     if(work->bnb != NULL)
         res->nodes = work->bnb->nodecount;
