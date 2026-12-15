@@ -57,6 +57,12 @@ int main(void){
     // Updating the sense alone to hard keeps the row a zero row
     sense[1] = 0;
     update_and_check(&work, &qp, DAQP_UPDATE_sense, "hard", DAQP_EXIT_INFEASIBLE, 0, 0, 0);
+    // A violation within primal_tol is accepted no matter how the problem is updated
+    bl[1] = 1e-8;
+    update_and_check(&work, &qp, DAQP_UPDATE_M+DAQP_UPDATE_d+DAQP_UPDATE_sense, "within tol (M)",
+            DAQP_EXIT_OPTIMAL, 0, -5, 0);
+    update_and_check(&work, &qp, DAQP_UPDATE_d+DAQP_UPDATE_sense, "within tol (sense)",
+            DAQP_EXIT_OPTIMAL, 0, -5, 0);
     // A row that becomes a zero row: 0'x >= 3 (v = 3)
     sense[1] = DAQP_SOFT; A[1] = 1; bl[1] = 3;
     if(daqp_update_ldp(DAQP_UPDATE_M+DAQP_UPDATE_d+DAQP_UPDATE_sense, &work, &qp) < 0){

@@ -152,7 +152,7 @@ int daqp_retry_avi_with_reduced_rho(DAQPWorkspace* work){
 static int daqp_zero_row_infeasible(DAQPWorkspace* work, int i, const c_float* bupper, const c_float* blower){
     const int s = DAQP_ZERO_ROW_SENSE(work->sense[i]);
     if(bupper[i]-blower[i] < -work->settings->primal_tol && !(s & DAQP_IMMUTABLE)) return 1;
-    return (bupper[i] < -work->settings->zero_tol || blower[i] > work->settings->zero_tol) &&
+    return (bupper[i] < -work->settings->primal_tol || blower[i] > work->settings->primal_tol) &&
         (s & (DAQP_IMMUTABLE | DAQP_ACTIVE)) != DAQP_IMMUTABLE && !(s & DAQP_SOFT);
 }
 
