@@ -152,7 +152,7 @@ int daqp_retry_avi_with_reduced_rho(DAQPWorkspace* work){
 static int daqp_zero_row_infeasible(DAQPWorkspace* work, int i, const c_float* bupper, const c_float* blower){
     const int s = DAQP_ZERO_ROW_SENSE(work->sense[i]);
     if(bupper[i]-blower[i] < -work->settings->primal_tol && !(s & DAQP_IMMUTABLE)) return 1;
-    return (bupper[i] < -work->settings->zero_tol || blower[i] > work->settings->zero_tol) &&
+    return (bupper[i] < -work->settings->primal_tol || blower[i] > work->settings->primal_tol) &&
         (s & (DAQP_IMMUTABLE | DAQP_ACTIVE)) != DAQP_IMMUTABLE && !(s & DAQP_SOFT);
 }
 
@@ -834,6 +834,10 @@ int daqp_normalize_M(DAQPWorkspace* work){
         scaling_i = 0;
         for(j=0;j<work->n;disp++,j++)
             scaling_i+=work->M[disp]*work->M[disp];
+        if(scaling_i < zero_tol && (DAQP_ZERO_ROW_SENSE(work->sense[i]) & DAQP_SOFT)){
+            work->scaling[i] = 1.0; // Kept in the LDP, where its free slack adds rho to the pivot
+            continue;
+        }
         if(scaling_i < zero_tol){
             // Keep downstream transformations well-defined for constraints
             // that are deliberately omitted from the normalized LDP.
