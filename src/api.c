@@ -3,6 +3,7 @@
 #include "utils.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include <math.h>
 
 // Solve problem from a given workspace and measure setup and solve time
@@ -308,35 +309,55 @@ void setup_daqp_hiqp(DAQPWorkspace* work, const int* break_points, int nh){
     if(nh > 1) daqp_set_hierarchy(work,break_points,nh);
 }
 
-int setup_daqp_bnb(DAQPWorkspace* work, const int* sense, int nb, int ns, int m){
+// Memory for branch and bound: from the given block, or allocated if there is none
+#define DAQP_BNB_ALIGN(bytes) (((size_t)(bytes)+7) & ~(size_t)7)
+static void* bnb_take(char** mem, const size_t bytes){
+    void* p = *mem;
+    if(p == NULL) return malloc(bytes);
+    *mem += DAQP_BNB_ALIGN(bytes);
+    return p;
+}
+size_t daqp_bnb_memsize(int n, int nb, int ns, int m){
+    if(nb <= 0) return 0;
+    return DAQP_BNB_ALIGN(sizeof(DAQPBnB)) + DAQP_BNB_ALIGN((nb+1)*sizeof(DAQPNode))
+        + DAQP_BNB_ALIGN(nb*sizeof(int)) + DAQP_BNB_ALIGN((nb+1)*sizeof(int)) // bin_ids, fixed_ids
+        + DAQP_BNB_ALIGN((size_t)(n+ns+1)*(nb+1)*sizeof(int)) + DAQP_BNB_ALIGN((n+ns+1)*sizeof(int)) // tree_WS, root_WS
+        + 3*DAQP_BNB_ALIGN(n*sizeof(c_float)) + DAQP_BNB_ALIGN(m*sizeof(int)); // RinvD, reg, xtmp, mark
+}
+int setup_daqp_bnb_mem(DAQPWorkspace* work, const int* sense, int nb, int ns, int m, void* mem){
+    char* p = mem;
     int i, nadded;
     if(nb > work->n) return DAQP_EXIT_OVERDETERMINED_INITIAL;
     if((work->bnb == NULL) && (nb >0)){
-        work->bnb= malloc(sizeof(DAQPBnB));
+        work->bnb= bnb_take(&p, sizeof(DAQPBnB));
 
         work->bnb->nb = nb;
         // Detect which constraints are binary
-        work->bnb->bin_ids = malloc(nb*sizeof(int));
+        work->bnb->bin_ids = bnb_take(&p, nb*sizeof(int));
         for(i = 0, nadded = 0; nadded < nb; i++){
             if(sense[i] & DAQP_BINARY)
                 work->bnb->bin_ids[nadded++] = i;
         }
 
         // Setup tree
-        work->bnb->tree= malloc((work->bnb->nb+1)*sizeof(DAQPNode));
-        work->bnb->tree_WS= malloc((work->n+ns+1)*(nb+1)*sizeof(int));
+        work->bnb->tree= bnb_take(&p, (work->bnb->nb+1)*sizeof(DAQPNode));
+        work->bnb->tree_WS= bnb_take(&p, (work->n+ns+1)*(nb+1)*sizeof(int));
         work->bnb->n_nodes = 0;
         work->bnb->nWS= 0;
-        work->bnb->fixed_ids= malloc((nb+1)*sizeof(int));
-        work->bnb->root_WS= malloc((work->n+ns+1)*sizeof(int));
+        work->bnb->fixed_ids= bnb_take(&p, (nb+1)*sizeof(int));
+        work->bnb->root_WS= bnb_take(&p, (work->n+ns+1)*sizeof(int));
         work->bnb->n_root_WS= 0;
-        work->bnb->RinvD= malloc(work->n*sizeof(c_float));
-        work->bnb->reg= malloc(work->n*sizeof(c_float));
-        work->bnb->xtmp= malloc(work->n*sizeof(c_float));
+        work->bnb->RinvD= bnb_take(&p, work->n*sizeof(c_float));
+        work->bnb->reg= bnb_take(&p, work->n*sizeof(c_float));
+        work->bnb->xtmp= bnb_take(&p, work->n*sizeof(c_float));
         work->bnb->ps_qp = NULL; // Allocated by the first presolve
-        work->bnb->mark = calloc(m, sizeof(int));
+        work->bnb->mark = bnb_take(&p, m*sizeof(int));
+        memset(work->bnb->mark, 0, m*sizeof(int));
     }
     return 1;
+}
+int setup_daqp_bnb(DAQPWorkspace* work, const int* sense, int nb, int ns, int m){
+    return setup_daqp_bnb_mem(work, sense, nb, ns, m, NULL);
 }
 
 // Free data for LDP

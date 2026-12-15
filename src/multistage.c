@@ -131,6 +131,7 @@ typedef struct{
     c_float *dupper, *dlower, *Mu; int *sense; // The vectors of the LDP (of work)
     void *mem; // The block of all memory of the multistage problem
     int own_mem; // Allocated by setup_daqp_multistage (else given by the caller)
+    int bnb_in_mem; // Branch and bound is also in mem (else allocated)
     DAQPMOperator op;
     // Warm start (multistage_ws_record): final working sets of the latest solves (newest first), as the state of each
     // constraint (wsc: its DAQP_MULTISTAGE_WS_BITS, 0 if inactive) and the list of the active ones (wsh, wsl of them)
@@ -1885,6 +1886,9 @@ static size_t multistage_size(const DAQPMultistage *prob, const int x0free, cons
 size_t daqp_multistage_memsize(const DAQPMultistage *prob, const int ns){
     return multistage_size(prob, prob->nx[0] > 0, 1, ns); // (x_0 may be free)
 }
+size_t daqp_multistage_bnb_memsize(const DAQPMultistage *prob, const int ns, const int nb){
+    return daqp_bnb_memsize(daqp_multistage_nvmax(prob), nb, ns, daqp_multistage_m(prob));
+}
 
 int daqp_multistage_nv(const DAQPMultistage *prob){
     return daqp_multistage_nvmax(prob) - (multistage_x0free(prob, NULL) ? 0 : prob->nx[0]);
@@ -1981,10 +1985,16 @@ static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem
     ow->op.prox_center = multistage_prox_center;
     ow->op.prox_primal = multistage_prox_primal;
     work->Mop = &ow->op;
-    // Binary constraints: branch and bound (sized for nvmax; allocated, also with given memory)
+    // Binary constraints: branch and bound (sized for nvmax; in the given memory if it has room, else allocated)
     for(i = 0, k = 0; i < ow->m; i++) k += (work->sense[i] & DAQP_BINARY) != 0;
     if(!own && k == 0) work->xold = NULL;
-    k = k == 0 ? 1 : !own && work->xold == NULL ? DAQP_EXIT_UNSUPPORTED : setup_daqp_bnb(work, work->sense, k, ns, work->m);
+    if(k == 0) k = 1;
+    else if(!own && work->xold == NULL) k = DAQP_EXIT_UNSUPPORTED;
+    else{
+        void *bnb = multistage_take(&M, daqp_bnb_memsize(work->n, k, ns, work->m));
+        ow->bnb_in_mem = !own && M.base + M.n <= (char*)mem + size;
+        k = setup_daqp_bnb_mem(work, work->sense, k, ns, work->m, ow->bnb_in_mem ? bnb : NULL);
+    }
 
     // The bounds on a fixed x_0 alone are left out of the LDP
     for(i = 0; !ow->x0free && i < DAQP_MULTISTAGE_NB(user,0); i++)
@@ -2776,7 +2786,8 @@ void free_daqp_multistage(DAQPWorkspace *work){
         work->rho_ls = work->rho_us = work->w_ls = work->w_us = NULL;
         free_daqp_workspace(work);
     }
-    else free_daqp_bnb(work); // (allocated, also with given memory)
+    else if(ow->bnb_in_mem) work->bnb = NULL;
+    else free_daqp_bnb(work);
 }
 
 /* BLASFEO matrices of DAQPMultistage from its row-major matrices, in one block starting with BAbt.

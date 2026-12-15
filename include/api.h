@@ -38,6 +38,10 @@ int setup_daqp_main(DAQPProblem *qp, DAQPWorkspace* work, c_float* setup_time, i
 int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem* qp, const int init_mask);
 void setup_daqp_hiqp(DAQPWorkspace *work, const int* break_points, int nh);
 int setup_daqp_bnb(DAQPWorkspace* work, const int* sense, int nb, int ns, int m);
+// As setup_daqp_bnb, in mem (8-byte aligned, daqp_bnb_memsize bytes) given by the caller, who then sets work->bnb to
+// NULL instead of calling free_daqp_bnb. (The presolve of setup_daqp and daqp_update_ldp still allocates)
+size_t daqp_bnb_memsize(int n, int nb, int ns, int m);
+int setup_daqp_bnb_mem(DAQPWorkspace* work, const int* sense, int nb, int ns, int m, void* mem);
 
 void allocate_daqp_settings(DAQPWorkspace *work);
 void allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns);

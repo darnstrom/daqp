@@ -52,7 +52,8 @@ static double* rmat(int r, int c, double s){
 // after it has changed)
 static DAQPMultistage* packed;
 // Given memory (ext_mem): sized from the dimensions, with the settings and core arrays of the caller
-static int ext_mem = 0, ext_no_prox = 0;
+// (ext_bnb: with room for branch and bound)
+static int ext_mem = 0, ext_no_prox = 0, ext_bnb = 0;
 static void *ext_block = NULL;
 static double *ext_d = NULL;
 static int *ext_i = NULL;
@@ -63,10 +64,10 @@ static int test_setup(DAQPMultistage* o, DAQPWorkspace* w){
     if(!ext_mem) return setup_daqp_multistage(o, w);
     // (core arrays for ext_mem 1: daqp_multistage_nvmax variables; 2: daqp_multistage_nv)
     const int n = ext_mem == 2 ? daqp_multistage_nv(o) : daqp_multistage_nvmax(o), m = daqp_multistage_m(o);
-    int ns = 0;
-    for(int i = 0; o->sense != NULL && i < m; i++) ns += (o->sense[i] & DAQP_SOFT) != 0;
+    int ns = 0, nb = 0;
+    for(int i = 0; o->sense != NULL && i < m; i++){ ns += (o->sense[i] & DAQP_SOFT) != 0; nb += (o->sense[i] & DAQP_BINARY) != 0; }
     const int nn = n + ns + 1;
-    const size_t size = daqp_multistage_memsize(o, ns);
+    const size_t size = daqp_multistage_memsize(o, ns) + (ext_bnb ? daqp_multistage_bnb_memsize(o, ns, nb) : 0);
     ext_block = malloc(size);
     double *d = ext_d = calloc(5*nn + nn*(nn+1)/2 + 2*n + 4*m, sizeof(double));
     w->WS = ext_i = calloc(nn, sizeof(int));
@@ -77,7 +78,12 @@ static int test_setup(DAQPMultistage* o, DAQPWorkspace* w){
     daqp_default_settings(&ext_settings);
     if(ext_no_prox) ext_settings.eps_prox = 0;
     w->settings = &ext_settings;
-    return setup_daqp_multistage_mem(o, w, ext_block, size);
+    const int flag = setup_daqp_multistage_mem(o, w, ext_block, size);
+    if(flag >= 0 && ext_bnb && nb > 0 && ((char*)w->bnb < (char*)ext_block || (char*)w->bnb >= (char*)ext_block + size)){
+        printf("branch and bound is not in the given memory\n");
+        exit(1);
+    }
+    return flag;
 }
 static void ext_release(void){
     free(ext_block); free(ext_d); free(ext_i);
@@ -1437,6 +1443,7 @@ int main(int argc, char** argv){
 
         DAQPWorkspace work; work.settings = NULL;
         ext_mem = (feat & F_BIN) ? (k/12)%2 : k%2 ? 1 + (k/2)%2 : 0; // (every other test in given memory)
+        ext_bnb = k%12 == 2; // (else allocated, unless it fits anyway)
         int es = setup_daqp_multistage(&g.prob, &work);
         if(es >= 0 && g.rl != NULL) daqp_set_soft_weights(&work, g.rl, g.ru, g.wl, g.wu);
         double* lam = malloc((g.m+1)*sizeof(double));
