@@ -58,7 +58,8 @@ size_t daqp_multistage_memsize(const DAQPMultistage *prob, const int ns);
 // fails (DAQP_EXIT_NONCONVEX). work->settings is given, and the arrays
 // of the core workspace for n = daqp_multistage_nvmax(prob) (or daqp_multistage_nv(prob)) and ns soft
 // constraints (lam, lam_star, WS, L, D, xldl, zldl, u, and the soft weights if ns > 0). With binary constraints,
-// also xold (n), and branch and bound is allocated
+// also xold (n), and branch and bound is allocated unless size has room for it: daqp_bnb_memsize(n, nb, ns, m) more
+// bytes, with n = daqp_multistage_nvmax(prob), m = daqp_multistage_m(prob), and nb binary constraints
 int setup_daqp_multistage_mem(DAQPMultistage *prob, DAQPWorkspace *work, void *mem, size_t size);
 // Largest number of variables of the LDP (x_0 free)
 int daqp_multistage_nvmax(const DAQPMultistage *prob);
