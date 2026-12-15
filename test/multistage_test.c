@@ -67,7 +67,7 @@ static int test_setup(DAQPMultistage* o, DAQPWorkspace* w){
     int ns = 0, nb = 0;
     for(int i = 0; o->sense != NULL && i < m; i++){ ns += (o->sense[i] & DAQP_SOFT) != 0; nb += (o->sense[i] & DAQP_BINARY) != 0; }
     const int nn = n + ns + 1;
-    const size_t size = daqp_multistage_memsize(o, ns) + (ext_bnb ? daqp_multistage_bnb_memsize(o, ns, nb) : 0);
+    const size_t size = daqp_multistage_memsize(o, ns) + (ext_bnb ? daqp_bnb_memsize(daqp_multistage_nvmax(o), nb, ns, m) : 0);
     ext_block = malloc(size);
     double *d = ext_d = calloc(5*nn + nn*(nn+1)/2 + 2*n + 4*m, sizeof(double));
     w->WS = ext_i = calloc(nn, sizeof(int));

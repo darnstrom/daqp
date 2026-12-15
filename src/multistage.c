@@ -1886,9 +1886,6 @@ static size_t multistage_size(const DAQPMultistage *prob, const int x0free, cons
 size_t daqp_multistage_memsize(const DAQPMultistage *prob, const int ns){
     return multistage_size(prob, prob->nx[0] > 0, 1, ns); // (x_0 may be free)
 }
-size_t daqp_multistage_bnb_memsize(const DAQPMultistage *prob, const int ns, const int nb){
-    return daqp_bnb_memsize(daqp_multistage_nvmax(prob), nb, ns, daqp_multistage_m(prob));
-}
 
 int daqp_multistage_nv(const DAQPMultistage *prob){
     return daqp_multistage_nvmax(prob) - (multistage_x0free(prob, NULL) ? 0 : prob->nx[0]);
