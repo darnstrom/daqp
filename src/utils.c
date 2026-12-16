@@ -1260,7 +1260,7 @@ void daqp_trace_iter(const DAQPWorkspace *work, int iter){
             work->sing_ind != DAQP_EMPTY_IND ? " (singular)" : "");
     fprintf(stderr, " ws={");
     for(i = 0; i < work->n_active; i++)
-        fprintf(stderr, "%s%d:%c(%.2e)", i > 0 ? ", " : "", work->WS[i],
+        fprintf(stderr, "%s%d:%c(%.0e)", i > 0 ? ", " : "", work->WS[i],
                 daqp_trace_side(work, work->WS[i]), (double)work->lam[i]);
     fprintf(stderr, "}\n");
 }

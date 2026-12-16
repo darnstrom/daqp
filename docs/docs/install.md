@@ -44,7 +44,7 @@ For example, the first iterations can look as follows
      1   active=0 ws={}
          + 2:U  violation=2.83e+00 tol=7.1e-07 noise=0.0e+00
          fval=0.0000000000e+00 progress=1.00e+00 cycle=0
-     2   active=1 min_D=1.0e+00 ws={2:U(2.83e+00)}
+     2   active=1 min_D=1.0e+00 ws={2:U(3e+00)}
 ```
 Each iteration starts with its number and the working set, followed by what happens in it: constraints that are added (`+`) and removed (`-`), the progress, and any recovery from cycling or ill-conditioning. A constraint is written as its index (from zero) and its active side (`L` or `U`, or `E` if it is held as an equality and never removed), with its multiplier in parentheses, and `min_D` is the smallest LDL pivot. Equalities that are eliminated before the solve are not shown. All quantities are for the normalized least-distance problem that is solved internally. Proximal-point iterations and branch and bound solve several such problems, each with its own `begin` and `end`. Lines from concurrent solves are interleaved, so trace one solve at a time. The trace can be large, and is off by default.
 
