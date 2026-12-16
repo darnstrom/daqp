@@ -16,6 +16,32 @@ static c_float dot_row(const c_float* a, const c_float* b, const int n){
     return (s0+s1)+(s2+s3);
 }
 
+// (four rows at a time, to load x less)
+void daqp_solve_L(const c_float *L, c_float *x, const int start, const int n){
+    int i, j;
+    for(i = start; i+3 < n; i += 4){
+        const c_float *l0 = L+DAQP_ARSUM(i), *l1 = l0+i+1, *l2 = l1+i+2, *l3 = l2+i+3;
+        c_float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+        for(j = 0; j < i; j++){
+            const c_float xj = x[j];
+            s0 += l0[j]*xj;
+            s1 += l1[j]*xj;
+            s2 += l2[j]*xj;
+            s3 += l3[j]*xj;
+        }
+        x[i] -= s0;
+        x[i+1] -= s1 + l1[i]*x[i];
+        x[i+2] -= s2 + l2[i]*x[i] + l2[i+1]*x[i+1];
+        x[i+3] -= s3 + l3[i]*x[i] + l3[i+1]*x[i+1] + l3[i+2]*x[i+2];
+    }
+    for(; i < n; i++){ // The last (at most three) rows
+        const c_float *Li = L+DAQP_ARSUM(i);
+        c_float sum = x[i];
+        for(j = 0; j < i; j++) sum -= Li[j]*x[j];
+        x[i] = sum;
+    }
+}
+
 void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float rho){
     work->sing_ind = DAQP_EMPTY_IND;
     int i,j,disp,id;
@@ -81,13 +107,7 @@ void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float r
         work->L[new_L_start+i] = sum;
     }
     //Forward substitution: l <-- L\(Mk*m)
-    for(i=0,disp=0; i<work->n_active; i++){
-        sum = work->L[new_L_start+i];
-        for(j=0; j<i; j++)
-            sum -= work->L[disp++]*work->L[new_L_start+j];
-        work->L[new_L_start+i] = sum;
-        disp++; //Skip diagonal elements (which is 1)
-    }
+    daqp_solve_L(work->L, work->L+new_L_start, 0, work->n_active);
 
     // Scale: l_i <-- l_i/d_i
     // Update d_new -= l'Dl

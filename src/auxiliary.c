@@ -273,6 +273,8 @@ int daqp_add_infeasible(DAQPWorkspace *work){
             ? daqp_dot_inline(work->M+disp,work->u,work->n)
             : work->Mu[j-work->ms];
         disp+=work->n;
+        // Most constraints are ruled out by their violation alone
+        if(work->dupper[j]-Mu >= min_val && Mu-work->dlower[j] >= min_val) continue;
         bound = (work->scaling == NULL) ? ep : ep*work->scaling[j];
         if(bound > noise) bound = noise;
 
@@ -473,18 +475,21 @@ int daqp_remove_blocking(DAQPWorkspace *work){
     return 1;
 }
 
-// x <-- L'\x for the unit lower triangular L 
+// x <-- L'\x for the unit lower triangular L (four rows at a time, to load and store x less)
 static void daqp_solve_Lt(const c_float *L, c_float *x, const int n){
     int i, j;
-    for(i = n-1; i > 0; i--){
-        const c_float xi = x[i];
-        const c_float *Li = L + DAQP_ARSUM(i);
-        for(j = 0; j+4 <= i; j += 4){
-            const c_float a0 = x[j]-Li[j]*xi, a1 = x[j+1]-Li[j+1]*xi;
-            const c_float a2 = x[j+2]-Li[j+2]*xi, a3 = x[j+3]-Li[j+3]*xi;
-            x[j] = a0; x[j+1] = a1; x[j+2] = a2; x[j+3] = a3;
-        }
-        for(; j < i; j++) x[j] -= Li[j]*xi;
+    for(i = n-4; i >= 0; i -= 4){ // Rows i..i+3
+        const c_float *l0 = L+DAQP_ARSUM(i), *l1 = l0+i+1, *l2 = l1+i+2, *l3 = l2+i+3;
+        const c_float x3 = x[i+3];
+        const c_float x2 = x[i+2]-l3[i+2]*x3;
+        const c_float x1 = x[i+1]-l3[i+1]*x3-l2[i+1]*x2;
+        const c_float x0 = x[i]-l3[i]*x3-l2[i]*x2-l1[i]*x1;
+        x[i+2] = x2; x[i+1] = x1; x[i] = x0;
+        for(j = 0; j < i; j++) x[j] -= l0[j]*x0 + l1[j]*x1 + l2[j]*x2 + l3[j]*x3;
+    }
+    for(i += 3; i > 0; i--){ // The first (at most three) rows
+        const c_float xi = x[i], *Li = L+DAQP_ARSUM(i);
+        for(j = 0; j < i; j++) x[j] -= Li[j]*xi;
     }
 }
 // Row id of M (rows id < ms are rows of Rinv) times v
@@ -502,22 +507,20 @@ c_float daqp_row_dot(DAQPWorkspace *work, const int id, const c_float* v){
 }
 
 void daqp_compute_CSP(DAQPWorkspace *work){
-    int i,j,disp;
+    int i;
     c_float sum;
     const int has_l1 = DAQP_HAS_L1(work);
     // Forward substitution (xi <-- L\d)
-    for(i=work->reuse_ind,disp=DAQP_ARSUM(work->reuse_ind); i<work->n_active; i++){
+    for(i = work->reuse_ind; i < work->n_active; i++){
         // Setup RHS
         const int id = work->WS[i];
         sum = DAQP_IS_LOWER(id) ? -work->dlower[id] : -work->dupper[id];
         // Linear weight of a nonzero slack
         if(has_l1 && DAQP_IS_SOFT(id) && DAQP_IS_SLACK_FREE(id))
             sum -= daqp_soft_residual(work,id,0);
-        for(j=0; j<i; j++)
-            sum -= work->L[disp++]*work->xldl[j];
-        disp++; //Skip 1 in L
         work->xldl[i] = sum;
     }
+    daqp_solve_L(work->L, work->xldl, work->reuse_ind, work->n_active);
     // Scale with D  (zi = xi/di)
     for(i=work->reuse_ind; i<work->n_active; i++)
         work->zldl[i] = work->xldl[i]/work->D[i];
@@ -767,17 +770,10 @@ void daqp_deactivate_constraints(DAQPWorkspace *work){
 
 // Solve L*D*L'*dlam = r (r and dlam in xldl, zldl used as scratch)
 void daqp_solve_working_set(DAQPWorkspace *work){
-    int i, j, disp;
+    int i;
     const int na = work->n_active;
-    c_float sum;
     // Forward substitution L*y = r
-    for(i = 0, disp = 0; i < na; i++){
-        sum = work->xldl[i];
-        for(j = 0; j < i; j++)
-            sum -= work->L[disp++]*work->xldl[j];
-        disp++; // Skip the stored diagonal (= 1)
-        work->xldl[i] = sum;
-    }
+    daqp_solve_L(work->L, work->xldl, 0, na);
     // Scale by D^{-1}
     for(i = 0; i < na; i++)
         work->zldl[i] = work->xldl[i]/work->D[i];

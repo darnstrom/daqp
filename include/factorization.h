@@ -56,6 +56,8 @@ static inline void daqp_M_times(const c_float *M, const c_float *x, const int ro
         else{ y[row] += s; y2[row] += s; }
     }
 }
+// x[start:n] <-- L\x for the unit lower triangular L (packed by rows; x[0:start] is already the solution)
+void daqp_solve_L(const c_float *L, c_float *x, const int start, const int n);
 // rho is the reciprocal quadratic weight for a free soft slack, zero otherwise
 void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float rho);
 void daqp_update_LDL_remove(DAQPWorkspace *work, const int rm_ind);
