@@ -32,6 +32,9 @@ so each side of a soft constraint has two weights:
 The penalty is continuously differentiable, and the slack is zero while $$\lvert \lambda \rvert \leq w$$
 and $$\rho(\lvert \lambda \rvert - w)$$ beyond that, where $$\lambda$$ is the multiplier of the constraint.
 
+With $$\rho \geq$$ `DAQP_INF` (1e30), the penalty is purely linear. Prefer this to a large finite $$\rho$$,
+for which the slack is sensitive to rounding errors.
+
 ## Marking a constraint as soft
 
 Set bit 8 (`DAQP_SOFT`) in `sense` for the constraints that may be violated.

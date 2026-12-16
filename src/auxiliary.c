@@ -32,15 +32,6 @@ static inline c_float daqp_soft_residual(DAQPWorkspace *work, const int id,
         *(lam + (DAQP_IS_LOWER(id) ? w : -w));
 }
 
-// Contribution to the objective from the slack of constraint id
-static inline c_float daqp_soft_penalty(DAQPWorkspace *work, const int id,
-        const c_float lam){
-    const c_float w = daqp_soft_w(work,id);
-    if(w == 0) return daqp_soft_rho(work,id)*lam*lam; // Plain quadratic penalty
-    if(DAQP_IS_SLACK_FIXED(id)) return 0; // The slack is zero
-    return daqp_soft_rho(work,id)*(lam*lam-w*w);
-}
-
 // Largest violation of a soft constraint, in the units of the original
 // problem (only needed once a solution has been found)
 c_float daqp_max_soft_slack(DAQPWorkspace *work){
@@ -88,7 +79,25 @@ c_float daqp_noise_floor(DAQPWorkspace *work){
 c_float daqp_soft_slack(DAQPWorkspace *work, const int i){
     const int id = work->WS[i];
     if(DAQP_IS_SLACK_FIXED(id)) return 0;
+    if(DAQP_IS_LINEAR(id))
+        return daqp_row_dot(work,id,work->u) - (DAQP_IS_LOWER(id) ? work->dlower[id] : work->dupper[id]);
     return daqp_soft_residual(work,id,work->lam_star[i]);
+}
+
+// fval = |u|^2 + the penalties rho*(lam^2-w^2) of the free slacks (given u and lam_star)
+static void daqp_compute_fval(DAQPWorkspace *work){
+    int i;
+    c_float fval = 0;
+    const int has_l1 = DAQP_HAS_L1(work);
+    for(i = 0; i < work->n_active; i++){
+        const int id = work->WS[i];
+        if(!DAQP_IS_SOFT(id)) continue;
+        if(!has_l1){ fval += work->settings->rho_soft*work->lam_star[i]*work->lam_star[i]; continue; }
+        const c_float w = daqp_soft_w(work,id);
+        fval += daqp_soft_slack(work,i)*(work->lam_star[i] + (DAQP_IS_LOWER(id) ? -w : w));
+    }
+    for(i = 0; i < work->n; i++) fval += work->u[i]*work->u[i];
+    work->fval = fval;
 }
 
 void daqp_remove_constraint(DAQPWorkspace* work, const int rm_ind){
@@ -151,8 +160,6 @@ void daqp_add_constraint(DAQPWorkspace *work, const int add_ind, c_float lam){
 
 void daqp_compute_primal_and_fval(DAQPWorkspace *work){
     int i,j,disp,id;
-    c_float fval=0;
-    const int has_l1 = DAQP_HAS_L1(work);
     // Reset u
     for(j=0;j<work->n;j++)
         work->u[j]=0;
@@ -174,15 +181,9 @@ void daqp_compute_primal_and_fval(DAQPWorkspace *work){
             for(j=0;j<len;j++)
                 work->u[j]-=Mi[j]*li;
         }
-        if(DAQP_IS_SOFT(id)){
-            fval += has_l1 ? daqp_soft_penalty(work,id,li)
-                : work->settings->rho_soft*li*li;
-            work->sense[id] &= ~DAQP_SLACK_SWITCHED;
-        }
+        if(DAQP_IS_SOFT(id)) work->sense[id] &= ~DAQP_SLACK_SWITCHED;
     }
-    for(j=0;j<work->n;j++)
-        fval+=work->u[j]*work->u[j];
-    work->fval = fval;
+    daqp_compute_fval(work);
 }
 // Add a violated soft constraint with a linear weight w (violation v > 0) in the slack state of the multiplier it
 // would take alone, in the one-dimensional problem along it with the curvature d of its new pivot: free if v > w d,
@@ -291,6 +292,26 @@ int daqp_add_infeasible(DAQPWorkspace *work){
             }
         }
     }
+    // Linear penalties with a negative slack are released from w (for a zero w, the constraint is dropped)
+    int rel = DAQP_EMPTY_IND;
+    for(j = 0; DAQP_HAS_L1(work) && j < work->n_active; j++){
+        const int id = work->WS[j];
+        if(!DAQP_IS_LINEAR(id)) continue;
+        min_cand = DAQP_IS_LOWER(id) ? -daqp_soft_slack(work,j) : daqp_soft_slack(work,j);
+        bound = (work->scaling == NULL) ? ep : ep*work->scaling[id];
+        if(min_cand < min_val && min_cand < bound && min_cand < noise){ rel = j; min_val = min_cand; }
+    }
+    if(rel != DAQP_EMPTY_IND){
+        const int id = work->WS[rel];
+        const c_float w = daqp_soft_w(work,id);
+        for(j = 0; j < work->n_active; j++) work->lam[j] = work->lam_star[j];
+        daqp_remove_constraint(work,rel);
+        DAQP_SET_SLACK_FIXED(id);
+        DAQP_SET_MUTABLE(id); // (a soft equality can be added again)
+        if(w > 0 && work->sing_ind == DAQP_EMPTY_IND)
+            daqp_add_constraint_keep_slack(work,id,DAQP_IS_LOWER(id) ? -w : w);
+        return 1;
+    }
     // No constraint is infeasible => return
     if(add_ind == DAQP_EMPTY_IND) return 0;
     // A simple bound would enter: the simple bounds might certify infeasibility instead (Farkas)
@@ -313,7 +334,9 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     // Set lam = lam_star
     c_float *swp_ptr;
     swp_ptr=work->lam; work->lam = work->lam_star; work->lam_star=swp_ptr;
-    if(DAQP_IS_SOFT(add_ind) && work->bnb == NULL && daqp_soft_w(work,add_ind) > 0)
+    if(DAQP_IS_LINEAR(add_ind)) // (a jump to w might decrease the dual objective)
+        daqp_add_constraint(work,add_ind,0);
+    else if(DAQP_IS_SOFT(add_ind) && work->bnb == NULL && daqp_soft_w(work,add_ind) > 0)
         daqp_add_soft(work,add_ind,-min_val);
     else
         daqp_add_constraint(work,add_ind,isupper ? -min_val : min_val);
@@ -383,6 +406,7 @@ int daqp_remove_blocking(DAQPWorkspace *work){
             // to [w,inf) otherwise; the state switches when it leaves its range
             const c_float w = daqp_soft_w(work,ind);
             const int fixed = DAQP_IS_SLACK_FIXED(ind);
+            if(!fixed && DAQP_IS_LINEAR(ind)) continue; // (released in daqp_add_infeasible)
             target = fixed ? 0 : w; // Blocked from below
             if(ystar >= (singular ? 0 : target) - tol){
                 if(!fixed || w == 0 || ystar <= (singular ? 0 : w) + tol)
@@ -693,6 +717,7 @@ int daqp_implied_last(DAQPWorkspace *work){
     int i, id;
     c_float residual = 0, scale = 1, term;
     daqp_compute_singular_direction(work);
+    if(DAQP_IS_LINEAR(work->WS[work->sing_ind])) return 0; // (its multiplier might be w, and not zero)
     for(i = 0; i <= work->sing_ind; i++){
         id = work->WS[i];
         term = work->lam_star[i]*(DAQP_IS_LOWER(id) ? work->dlower[id] : work->dupper[id]);
@@ -883,8 +908,7 @@ void daqp_refine_active(DAQPWorkspace *work){
         // For a nonzero soft slack the CSP system has a diagonal
         // reciprocal-weight term. Account for it (and for the linear weight)
         // when forming the refinement residual.
-        if(DAQP_IS_SOFT(id) && DAQP_IS_SLACK_FREE(id))
-            work->xldl[i] -= daqp_soft_residual(work,id,work->lam_star[i]);
+        if(DAQP_IS_SOFT(id)) work->xldl[i] -= daqp_soft_slack(work,i);
     }
 
     daqp_solve_working_set(work); // xldl = delta_lam
@@ -894,15 +918,7 @@ void daqp_refine_active(DAQPWorkspace *work){
         work->lam_star[i] += work->xldl[i];
     daqp_sub_working_set_rows(work,work->xldl,work->u);
 
-    // Recompute fval since both u and lam_star changed
-    c_float fval = 0;
-    for(i=0; i<work->n_active; i++){
-        id = work->WS[i];
-        if(DAQP_IS_SOFT(id)) fval += daqp_soft_penalty(work,id,work->lam_star[i]);
-    }
-    for(j=0; j<work->n; j++)
-        fval += work->u[j] * work->u[j];
-    work->fval = fval;
+    daqp_compute_fval(work);
 }
 
 int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du, const c_float tol){
@@ -914,8 +930,7 @@ int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du, const c
     for(i = 0; i < na; i++){
         const int id = work->WS[i];
         work->xldl[i] = r[id]*(work->scaling != NULL ? work->scaling[id] : 1);
-        if(DAQP_IS_SOFT(id) && DAQP_IS_SLACK_FREE(id))
-            work->xldl[i] -= daqp_soft_residual(work,id,work->lam_star[i]);
+        if(DAQP_IS_SOFT(id)) work->xldl[i] -= daqp_soft_slack(work,i);
         const c_float ci = work->lam_star[i]*work->xldl[i]; // (scaling cancels)
         if(!DAQP_IS_IMMUTABLE(id) && (ci > comp || -ci > comp)) comp = ci > 0 ? ci : -ci;
     }

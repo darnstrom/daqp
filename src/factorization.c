@@ -167,7 +167,7 @@ void daqp_update_LDL_remove(DAQPWorkspace *work, const int rm_ind){
 
 
         beta = p*alpha/dbar;
-        alpha =work->D[i]*alpha/dbar;
+        alpha *= work->D[i]/dbar; // (D*alpha might overflow)
 
         old_disp+=i;
         for(r=j+1, new_disp=old_disp+j;r<n_update;r++){
