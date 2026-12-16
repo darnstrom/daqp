@@ -284,6 +284,10 @@ static int daqp_bnb_run(DAQPWorkspace* work, const c_float lb, const c_float* u,
             work->settings->fval_bound = daqp_bnb_bound(fval_best,c+daqp_bnb_reg(work->u,lb,work),
                     lb,work->settings);
             swp_ptr=work->xold; work->xold= work->u; work->u=swp_ptr; // Store feasible sol
+            if(work->bnb->lam != NULL){ // (NULL in generated code)
+                for(int i = 0; i < work->m; i++) work->bnb->lam[i] = 0;
+                for(int i = 0; i < work->n_active; i++) work->bnb->lam[work->WS[i]] = work->lam_star[i];
+            }
         }
         else{
             daqp_spawn_children(node,branch_id, work);

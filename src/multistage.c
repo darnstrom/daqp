@@ -2353,15 +2353,16 @@ static c_float multistage_solution(DAQPMultistageWork *ow, c_float *x){
 }
 
 // Multipliers of the working set (in lamv). The eliminated equalities, the bounds that fix x_0 and the
-// costates follow on demand (daqp_multistage_duals). After BnB, the working set is the root's: none
+// costates follow on demand (daqp_multistage_duals). After BnB: those of the leaf of the solution
 static void multistage_multipliers(DAQPMultistageWork *ow, const int exitflag, const int infeasible){
     DAQPWorkspace *work = ow->work;
-    const int mult = !infeasible && work->bnb == NULL;
+    const DAQPBnB *b = work->bnb;
+    const int mult = b == NULL ? !infeasible : exitflag > 0; // (BnB: a solution is always a leaf of this solve)
     int i;
-    for(i = 0; i < work->m; i++) ow->lamv[i] = 0;
-    for(i = 0; mult && i < work->n_active; i++)
+    for(i = 0; i < work->m; i++) ow->lamv[i] = mult && b != NULL ? b->lam[i]*ow->scale[i] : 0;
+    for(i = 0; mult && b == NULL && i < work->n_active; i++)
         ow->lamv[work->WS[i]] = work->lam_star[i]*ow->scale[work->WS[i]];
-    ow->lam_valid = work->bnb == NULL;
+    ow->lam_valid = b == NULL || mult;
     ow->lam_done = !(mult && exitflag > 0 && (ow->neqc > 0 || ow->nx0c > 0));
     ow->pi_valid = 0;
 }
@@ -2408,9 +2409,9 @@ void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work){
     res->nodes = 0;
     // The first solution after a factorization that eliminated equalities is checked by the dual pass (kept for
     // daqp_multistage_duals). If the elimination was inaccurate, the equalities go to the working set (the update
-    // refactorizes) and the problem is solved again
+    // refactorizes) and the problem is solved again (not after BnB: that would be a new tree)
     int resolved = 0;
-    if(ow->elim_check && res->exitflag > 0 && !ow->lam_done){
+    if(ow->elim_check && res->exitflag > 0 && !ow->lam_done && work->bnb == NULL){
         ow->elim_check = 0;
         multistage_duals(ow, 1);
         if(ow->elim_bad && !ow->no_elim && daqp_multistage_update(work, 0) >= 0){

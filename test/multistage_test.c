@@ -655,6 +655,26 @@ static int certified(const Gen* g, const double* z, const double* lam, const dou
     return sign_ok && comp < 1e-6*scale && max_violation(g, z) < 1e-6 && kkt_residual(g, z, lam) < ktol;
 }
 
+// Multipliers after branch and bound: each inactive constraint has none, and each violated soft one w + violation/rho
+// (binary constraints are fixed, so theirs have either sign)
+static int bin_multipliers_ok(const Gen* g, const double* z, const double* lam){
+    double *c = malloc(g->m*sizeof(double)), *lb = malloc(g->m*sizeof(double)), *ub = malloc(g->m*sizeof(double));
+    int ok = 1;
+    constraints(&g->prob, z, c, lb, ub);
+    for(int k = 0; k < g->m; k++){
+        const int up = lam[k] > 0;
+        const double v = up ? c[k]-ub[k] : lb[k]-c[k], l = fabs(lam[k]); // (v: violation of the side of lam)
+        if(g->prob.sense[k] & DAQP_BINARY) continue;
+        if(l > 1e-6 && v < -1e-6) ok = 0;
+        if((g->prob.sense[k] & DAQP_SOFT) && l > 0 && v > 1e-5){
+            const double lv = (up ? g->wu[k] : g->wl[k]) + v/(up ? g->ru[k] : g->rl[k]);
+            if(fabs(l-lv) > 1e-4*(1+lv)) ok = 0;
+        }
+    }
+    free(c); free(lb); free(ub);
+    return ok;
+}
+
 // F_PSD: a solution of the multistage solver is judged by the KKT conditions alone
 // (dense DAQP can return an infeasible point as optimal); a failure only if
 // dense DAQP has found a feasible solution. Returns 0 on a mismatch
@@ -1470,10 +1490,13 @@ int main(int argc, char** argv){
             daqp_multistage_duals(&work, NULL, pi);
             double kktf = kkt_full(&g, zo, lam, pi);
             free(pi);
-            if(feat & F_BIN){ // (no multipliers after branch and bound)
+            if(feat & F_BIN){ // (multipliers: of the QP with the binary constraints fixed)
                 const double fo = objective_soft(&g, zo); // (the enumeration is of this objective)
                 ok = agree(&g, fd, res.fval, zd, zo) && viol < 1e-6 && binaries_ok(&g, zo)
                     && bin_feasible && fabs(fbrute - fo) <= 1e-6*(1+fabs(fbrute));
+                if(kkt >= KKT_TOL || kktf >= KKT_TOL || !bin_multipliers_ok(&g, zo, lam)){
+                    ok = 0; printf("test %d: multipliers after branch and bound: KKT residuals %.2e, %.2e\n", k, kkt, kktf);
+                }
                 if(!binaries_ok(&g, zo)) printf("test %d: binary constraints not at a bound\n", k);
                 if(!bin_feasible || fabs(fbrute - fo) > 1e-6*(1+fabs(fbrute)))
                     printf("test %d: branch and bound %.10e, enumeration %.10e (%s)\n", k, fo, fbrute, bin_feasible ? "feasible" : "infeasible");
@@ -1535,6 +1558,7 @@ int main(int argc, char** argv){
             }
             else if(ed2 > 0 && res.exitflag > 0){
                 int ok2 = agree(&g, fd, res.fval, zd, zo) && max_violation(&g, zo) < 1e-6;
+                if((feat & F_BIN) && (kkt_residual(&g, zo, lam) >= KKT_TOL || !bin_multipliers_ok(&g, zo, lam))) ok2 = 0;
                 if(!ok2){ ok = 0; printf("test %d warm start: df=%.2e\n", k, fd-res.fval); }
             }
             else if((ed2 > 0) != (res.exitflag > 0)){

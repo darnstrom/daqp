@@ -106,7 +106,7 @@ If the cost is not strictly convex in the inputs, proximal-point iterations are 
 
 ## Mixed-integer problems
 Binary constraints in `sense` are handled by DAQP's [branch and bound]({{ '/start/advanced/miqp' | relative_url }}), with the following differences:
-* `res.lam` is zero and `daqp_multistage_duals` returns 0.
+* `res.lam` and `daqp_multistage_duals` give the multipliers of the QP with the binary constraints fixed at their values in the solution (those of binary constraints can have either sign). Without a solution, `daqp_multistage_duals` returns 0.
 * Proximal-point iterations are not supported (`DAQP_EXIT_NONCONVEX`).
 * Bounds on a fixed $$x_0$$ cannot be binary, and there can be at most as many binary constraints as inputs in total.
 * `binary_horizon` $$> 0$$ keeps only the binary constraints of stages $$t <$$ `binary_horizon` and relaxes the rest.

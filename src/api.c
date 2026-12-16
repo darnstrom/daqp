@@ -318,7 +318,7 @@ static void* bnb_take(char** mem, const size_t bytes){
 }
 size_t daqp_bnb_memsize(int n, int nb, int ns, int m){
     if(nb == 0) return 0;
-    return sizeof(DAQPBnB) + (nb+1)*sizeof(DAQPNode) + 3*n*sizeof(c_float)
+    return sizeof(DAQPBnB) + (nb+1)*sizeof(DAQPNode) + (3*(size_t)n+m)*sizeof(c_float)
         + ((size_t)(n+ns+1)*(nb+2) + 2*nb+1 + m)*sizeof(int);
 }
 int setup_daqp_bnb_mem(DAQPWorkspace* work, const int* sense, int nb, int ns, int m, void* mem){
@@ -332,6 +332,7 @@ int setup_daqp_bnb_mem(DAQPWorkspace* work, const int* sense, int nb, int ns, in
         work->bnb->RinvD= bnb_take(&p, work->n*sizeof(c_float));
         work->bnb->reg= bnb_take(&p, work->n*sizeof(c_float));
         work->bnb->xtmp= bnb_take(&p, work->n*sizeof(c_float));
+        work->bnb->lam= bnb_take(&p, m*sizeof(c_float));
         work->bnb->tree_WS= bnb_take(&p, (work->n+ns+1)*(nb+1)*sizeof(int));
         work->bnb->root_WS= bnb_take(&p, (work->n+ns+1)*sizeof(int));
         work->bnb->bin_ids = bnb_take(&p, nb*sizeof(int));
@@ -402,6 +403,7 @@ void free_daqp_bnb(DAQPWorkspace* work){
         free(work->bnb->xtmp);
         free(work->bnb->ps_qp);
         free(work->bnb->mark);
+        free(work->bnb->lam);
         free(work->bnb);
         work->bnb = NULL;
     }
