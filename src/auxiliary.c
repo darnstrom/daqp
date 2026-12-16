@@ -263,15 +263,18 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     }
     /* General two-sided constraints */
     daqp_compute_Mu(work);
-    for(j=work->ms, disp=0;j<work->m;j++, disp+=work->n){
-        // Most constraints are ruled out by their violation alone
-        if(work->Mu != NULL){
-            Mu = work->Mu[j-work->ms];
-            if(work->dupper[j]-Mu >= min_val && Mu-work->dlower[j] >= min_val) continue;
-        }
+    for(j=work->ms, disp=0;j<work->m;j++){
         // Never activate immutable or already active constraints
-        if(work->sense[j]&(DAQP_ACTIVE+DAQP_IMMUTABLE)) continue;
-        if(work->Mu == NULL) Mu = daqp_dot_inline(work->M+disp,work->u,work->n);
+        if(work->sense[j]&(DAQP_ACTIVE+DAQP_IMMUTABLE)){
+            disp+=work->n;// Skip ahead in M
+            continue;
+        }
+        Mu = work->Mu == NULL
+            ? daqp_dot_inline(work->M+disp,work->u,work->n)
+            : work->Mu[j-work->ms];
+        disp+=work->n;
+        // Most constraints are ruled out by their violation alone
+        if(work->dupper[j]-Mu >= min_val && Mu-work->dlower[j] >= min_val) continue;
         bound = (work->scaling == NULL) ? ep : ep*work->scaling[j];
         if(bound > noise) bound = noise;
 
