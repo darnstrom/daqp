@@ -40,3 +40,10 @@ jobs:
     - name: Test
       working-directory: ${{ github.workspace }}/build
       run: ctest -V
+
+    # Without -V, since the trace is large
+    - name: Build and test with tracing
+      run: |
+        cmake -B ${{ github.workspace }}/build-trace -DCMAKE_BUILD_TYPE=Release -DTEST=ON -DDAQP_MULTISTAGE=ON -DDAQP_TRACE=ON -DCMAKE_PREFIX_PATH=${{ runner.temp }}/blasfeo-install
+        cmake --build ${{ github.workspace }}/build-trace -j4
+        cd ${{ github.workspace }}/build-trace && ctest

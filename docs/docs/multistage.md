@@ -101,6 +101,9 @@ If an elimination of equalities turns out inaccurate, the equalities are instead
 
 Derivatives of the solution with respect to the data are given by `daqp_multistage_sensitivity`, see [Sensitivities]({{ '/start/advanced/sensitivity' | relative_url }}).
 
+### Debugging
+The iterations of the solver can be [traced]({{ '/install/' | relative_url }}#tracing-the-iterations). The constraints are then numbered from zero in the stage-by-stage order above.
+
 ## Semidefinite problems
 If the cost is not strictly convex in the inputs, proximal-point iterations are used, controlled by the [settings]({{ '/parameters/' | relative_url }}#settings) `eps_prox` (negative, the default: when needed; positive: always; zero: never, returning `DAQP_EXIT_NONCONVEX`) and `eta_prox`.
 

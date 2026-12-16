@@ -35,6 +35,11 @@ if(PROFILING)
   add_compile_definitions(PROFILING)
 endif()
 
+option (DAQP_TRACE "Print the active-set iterations to stderr (for debugging)" OFF)
+if(DAQP_TRACE)
+  add_compile_definitions(DAQP_TRACE)
+endif()
+
 option (SOFT_WEIGHTS "Allow individual weights for the soft constraints" ON)
 if(NOT SOFT_WEIGHTS)
   add_compile_definitions(DAQP_NO_SOFT_WEIGHTS)

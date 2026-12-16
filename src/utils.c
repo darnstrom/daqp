@@ -1222,3 +1222,51 @@ double get_time(DAQPtimer *timer){
 }
 #endif // _WIN32
 #endif // PROFILING
+
+/* Tracing */
+#ifdef DAQP_TRACE
+#include <stdarg.h>
+// Print an event within an iteration
+void daqp_trace(const char *format, ...){
+    va_list args;
+    fprintf(stderr, "         ");
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
+    fputc('\n', stderr);
+}
+
+void daqp_trace_begin(const DAQPWorkspace *work){
+    const DAQPSettings *s = work->settings;
+    fprintf(stderr, "[daqp %p] begin n=%d m=%d outer=%d primal_tol=%.1e dual_tol=%.1e progress_tol=%.1e cycle_tol=%d\n",
+            (const void*)work, work->n, work->m, work->outer_iter,
+            (double)s->primal_tol, (double)s->dual_tol, (double)s->progress_tol, s->cycle_tol);
+}
+
+// E: held as an equality. A binary fixed by B&B keeps its side, which gives its value
+static char daqp_trace_side(const DAQPWorkspace *work, int id){
+    if(DAQP_IS_IMMUTABLE(id) && !DAQP_IS_BINARY(id)) return 'E';
+    return DAQP_IS_LOWER(id) ? 'L' : 'U';
+}
+
+// Print the working set at the start of an iteration, as index:side(multiplier)
+void daqp_trace_iter(const DAQPWorkspace *work, int iter){
+    int i;
+    c_float min_D = DAQP_INF;
+    for(i = 0; i < work->n_active; i++)
+        if(work->D[i] < min_D) min_D = work->D[i];
+    fprintf(stderr, "%6d   active=%d", iter, work->n_active);
+    if(work->n_active > 0) fprintf(stderr, " min_D=%.1e%s", (double)min_D,
+            work->sing_ind != DAQP_EMPTY_IND ? " (singular)" : "");
+    fprintf(stderr, " ws={");
+    for(i = 0; i < work->n_active; i++)
+        fprintf(stderr, "%s%d:%c(%.0e)", i > 0 ? ", " : "", work->WS[i],
+                daqp_trace_side(work, work->WS[i]), (double)work->lam[i]);
+    fprintf(stderr, "}\n");
+}
+
+void daqp_trace_end(const DAQPWorkspace *work, int iter, int exitflag){
+    fprintf(stderr, "[daqp %p] end iter=%d exitflag=%d active=%d\n",
+            (const void*)work, iter, exitflag, work->n_active);
+}
+#endif // DAQP_TRACE

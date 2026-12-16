@@ -65,6 +65,14 @@ void toc(DAQPtimer *timer);
 double get_time(DAQPtimer *timer);
 #endif // PROFILING
 
+// Utils for tracing the active-set iterations (printed to stderr)
+#ifdef DAQP_TRACE
+void daqp_trace(const char *format, ...);
+void daqp_trace_begin(const DAQPWorkspace *work);
+void daqp_trace_iter(const DAQPWorkspace *work, int iter);
+void daqp_trace_end(const DAQPWorkspace *work, int iter, int exitflag);
+#endif // DAQP_TRACE
+
 # ifdef __cplusplus
 }
 # endif // ifdef __cplusplus
