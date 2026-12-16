@@ -115,6 +115,7 @@ typedef struct{
     c_float* xtmp; // Workspace for x
     DAQPProblem* ps_qp; // Presolved copy of the problem (see daqp_presolve)
     int* mark; // Workspace for daqp_bnb_restore_ws, one per constraint (NULL: working sets are rebuilt)
+    c_float* lam; // Multipliers (of the LDP, one per constraint) at the latest leaf that became the incumbent (NULL: not saved)
 }DAQPBnB;
 
 typedef struct{
