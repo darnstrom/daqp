@@ -39,6 +39,7 @@ typedef struct{
     struct blasfeo_dvec rq, b; // [r; q] and b (copies)
     int has_b; // b is not zero
     struct blasfeo_dmat D; // [Luu; Lxu] and Lxx (sqrt) or P_t (classical)
+    struct blasfeo_dmat W; // Closed loop (multistage_closed_loop)
     struct blasfeo_dvec z, dz; // [u; x] of z_lqr and dz
     struct blasfeo_dvec yp; // [y; p_t] of the backward recursion (kv_t = -y; p_t from nn)
     struct blasfeo_dvec Pb; // P_{t+1} b (kept until b or the factorization changes)
@@ -96,6 +97,7 @@ typedef struct{
     c_float *sng; // Multipliers of the eliminated general constraints of a stage (multistage_duals)
     c_float *scale; // 1/|M_i|
     char *zrow; // Row i of M is zero (latest normalization)
+    int W_valid, W_count; // The closed-loop matrices are of the latest factorization; products since it
     int norm_stale; // Recompute the normalization at the next factorization
     int ric_sqrt; // Square-root recursion (P_t = Lxx Lxx' in D)
     c_float eps; // Prox regularization of the Hessian (0: none)
@@ -167,6 +169,10 @@ typedef struct{
 // Stages with at most DAQP_MULTISTAGE_SMALL variables use loops instead of BLASFEO calls
 #ifndef DAQP_MULTISTAGE_SMALL
 #define DAQP_MULTISTAGE_SMALL 6
+#endif
+// Products with the same factorization before the closed loop is formed (it takes as long as a few of them)
+#ifndef DAQP_MULTISTAGE_CLOSED
+#define DAQP_MULTISTAGE_CLOSED 6
 #endif
 
 // Largest drift of the norm of a normalized row before it is renormalized
@@ -764,6 +770,29 @@ static void multistage_lqr_backward(DAQPMultistageWork *ow, int from){
     }
 }
 
+// Closed loop of the stages without eliminated inputs: [du_t; dx_{t+1}] = W'[v_t; dx_t] with
+// W = [F  [0; A']+F B'],  F = [I; -Lxu] Luu^{-1}
+static void multistage_closed_loop(DAQPMultistageWork *ow){
+    struct blasfeo_dvec *f = &ow->wc1;
+    int t, j;
+    if(ow->W_valid || ow->W_count++ < DAQP_MULTISTAGE_CLOSED) return;
+    ow->W_valid = 1;
+    for(t = 0; t < ow->N; t++){
+        Stage *S = ow->st+t;
+        const int nx = S->nx, nu = S->nu, nx1 = S[1].nx, n = nu+nx;
+        if(S->r > 0) continue;
+        for(j = 0; j < nu; j++){
+            blasfeo_dvecse(n, 0.0, f, 0);
+            f->pa[j] = 1;
+            blasfeo_dtrsv_lnn_mn(n, nu, &S->D, 0, 0, f, 0, f, 0);
+            blasfeo_dcolin(n, f, 0, &S->W, 0, j);
+        }
+        blasfeo_dgese(nu, nx1, 0.0, &S->W, 0, nu);
+        blasfeo_dgecp(nx, nx1, S->BAbt, nu, 0, &S->W, nu, nu);
+        blasfeo_dgemm_nn(n, nx1, nu, 1.0, &S->W, 0, 0, S->BAbt, 0, 0, 1.0, &S->W, 0, nu, &S->W, 0, nu);
+    }
+}
+
 // Trajectory with nu_t = Luu'\(w_t - Lxu'x_t): v NULL gives z_lqr (w = kv, with x0, u0, b),
 // otherwise the perturbation dz (w = v, without affine terms)
 static void multistage_simulate(DAQPMultistageWork *ow, c_float *v){
@@ -771,6 +800,7 @@ static void multistage_simulate(DAQPMultistageWork *ow, c_float *v){
     Stage *S0 = ow->st;
     struct blasfeo_dvec *xi = &ow->wc1;
     int t;
+    if(!aff) multistage_closed_loop(ow);
     if(S0->nx > 0){
         if(aff) blasfeo_pack_dvec(S0->nx, ow->x0, 1, &S0->z, S0->nu);
         else blasfeo_dvecse(S0->nx, 0.0, &S0->dz, S0->nu);
@@ -781,6 +811,14 @@ static void multistage_simulate(DAQPMultistageWork *ow, c_float *v){
         struct blasfeo_dvec *ux = aff ? &S->z : &S->dz, *uxn = aff ? &S[1].z : &S[1].dz;
         struct blasfeo_dvec sv, *w = aff ? &S->yp : &sv; // (kv = -y)
         blasfeo_create_dvec(nn, &sv, aff ? NULL : v + S->cv);
+        if(!aff && ow->W_valid && S->r == 0){ // [du; dx_{t+1}] = W'[v; dx]
+            blasfeo_dvecse(nu+S[1].nx, 0.0, xi, 0); // (BLASFEO can read y also with beta = 0, which keeps old NaNs)
+            memcpy(ux->pa, w->pa, nu*sizeof(c_float));
+            blasfeo_dgemv_t(nu+nx, nu+S[1].nx, 1.0, &S->W, 0, 0, ux, 0, 1.0, xi, 0, xi, 0);
+            memcpy(ux->pa, xi->pa, nu*sizeof(c_float));
+            memcpy(uxn->pa + S[1].nu, xi->pa + nu, S[1].nx*sizeof(c_float));
+            continue;
+        }
         if(S->r == 0 && nu+nx <= DAQP_MULTISTAGE_SMALL){
             // Small stages: the same in loops
             c_float *z = ux->pa, *zn = uxn->pa + S[1].nu, sum;
@@ -913,7 +951,12 @@ static c_float multistage_row_vec(DAQPMultistageWork *ow, const int id, const in
     for(s = smax; s >= smin; s--){
         Stage *S = ow->st+s;
         const int nx = S->nx, nu = S->nu, nn = S->nn;
-        if(s < smax){
+        const int closed = ow->W_valid && S->r == 0 && s < ow->ct[id]; // (no coefficients in stage s)
+        if(closed){ // [v_s; cx]
+            blasfeo_dvecse(nu+nx, 0.0, c, 0);
+            blasfeo_dgemv_n(nu+nx, S[1].nx, 1.0, &S->W, 0, nu, cn, S[1].nn, 1.0, c, 0, c, 0);
+        }
+        else if(s < smax){
             // c = [cu; cx] of stage s + BAbt_s p (p: cx of stage s+1)
             multistage_coeffs(ow, id, s, c);
             blasfeo_dgemv_n(nu+nx, S[1].nx, 1.0, S->BAbt, 0, 0, cn, S[1].nn, 1.0, c, 0, c, 0);
@@ -922,7 +965,7 @@ static c_float multistage_row_vec(DAQPMultistageWork *ow, const int id, const in
         else if(S->r > 0 && nx > 0) memmove(c->pa + nn, c->pa + nu, nx*sizeof(c_float)); // No input terms
         if(nn > 0 && (s < smax || has_u)){ // No input terms: zero block
             // v_s block: Luu\cu, and cx -= Lxu Luu\cu (in c)
-            blasfeo_dtrsv_lnn_mn(nn+nx, nn, &S->D, 0, 0, c, 0, c, 0);
+            if(!closed) blasfeo_dtrsv_lnn_mn(nn+nx, nn, &S->D, 0, 0, c, 0, c, 0);
             if(row != NULL) memcpy(row + S->cv, c->pa, nn*sizeof(c_float));
             else n2 += blasfeo_ddot(nn, c, 0, c, 0);
         }
@@ -1565,6 +1608,7 @@ static int multistage_factorize(DAQPMultistageWork *ow){
     const int no_elim_old = ow->no_elim;
     int flag = -1, t;
     ow->eps = 0;
+    ow->W_valid = ow->W_count = 0;
     ow->ric_sqrt = 1; // (the classical recursion only where the square-root one breaks down, at each factorization)
     for(t = 0; t <= ow->N; t++){
         if(ow->st[t].ng > 0) multistage_gblocks(ow->st+t); // (DCt may have changed)
@@ -1659,6 +1703,7 @@ static void multistage_memory(DAQPMultistageWork *ow, MultistageMem *M){
         Stage *S = ow->st+t;
         const int n = S->nu + S->nx, nx1 = t < ow->N ? S[1].nx : 0, qm = S->ncand + nx1;
         multistage_new_mat(M, &S->D, n, n);
+        multistage_new_mat(M, &S->W, n, S->nu + nx1);
         multistage_new_vec(M, &S->z, n);
         multistage_new_vec(M, &S->dz, n);
         if(ow->sens){
