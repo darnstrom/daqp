@@ -1,4 +1,7 @@
 #include "daqp.h"
+#ifdef DAQP_TRACE_CYCLING
+#include <stdio.h>
+#endif
 #ifdef PROFILING
 #include "utils.h"
 #endif
@@ -16,6 +19,12 @@ int daqp_ldp(DAQPWorkspace *work){
     int warm_phase = work->state & DAQP_STATE_WARM_PHASE;
     work->state &= ~(DAQP_STATE_NOISE_FLOOR|DAQP_STATE_WARM_PHASE);
 
+#ifdef DAQP_TRACE_CYCLING
+    fprintf(stdout, "[daqp %p] ldp begin n=%d m=%d active=%d outer=%d primal_tol=%.17g dual_tol=%.17g progress_tol=%.17g cycle_tol=%d iter_limit=%d\n",
+            (void*)work, work->n, work->m, work->n_active, work->outer_iter,
+            (double)work->settings->primal_tol, (double)work->settings->dual_tol,
+            (double)work->settings->progress_tol, work->settings->cycle_tol, work->settings->iter_limit);
+#endif
     // Correctly cleanup a singular working-set on entry
     if(work->sing_ind != DAQP_EMPTY_IND && work->sing_ind == work->n_active-1 &&
             !DAQP_IS_IMMUTABLE(work->WS[work->sing_ind])){
@@ -27,6 +36,16 @@ int daqp_ldp(DAQPWorkspace *work){
 
     for(iter=1; iter < work->settings->iter_limit; ++iter){
 
+#ifdef DAQP_TRACE_CYCLING
+        fprintf(stdout, "[daqp %p] iter=%d active=%d singular=%d cycle=%d repair=%d noise=%d ws=",
+                (void*)work, iter, work->n_active, work->sing_ind, cycle_counter, tried_repair,
+                !!(work->state & DAQP_STATE_NOISE_FLOOR));
+        for(i = 0; i < work->n_active; i++)
+            fprintf(stdout, " %d:%c(lam=%.17g,D=%.17g,sense=%d)", work->WS[i],
+                    DAQP_IS_LOWER(work->WS[i]) ? 'L' : 'U', (double)work->lam[i],
+                    (double)work->D[i], work->sense[work->WS[i]]);
+        fputc('\n', stdout);
+#endif
         if(work->sing_ind==DAQP_EMPTY_IND){
             dir_ready = 0;
             daqp_compute_CSP(work);
@@ -44,6 +63,9 @@ int daqp_ldp(DAQPWorkspace *work){
                 // (and would otherwise give a false certificate of infeasibility): drop it, refine u
                 if(added && work->sing_ind != DAQP_EMPTY_IND){
                     if(daqp_implied_last(work)){
+#ifdef DAQP_TRACE_CYCLING
+                        fprintf(stdout, "[daqp %p] iter=%d drop implied singular constraint and refine\n", (void*)work, iter);
+#endif
                         daqp_drop_singular_last(work);
                         for(i = 0; i < work->n_active; i++) work->lam_star[i] = work->lam[i]; // The CSP
                         daqp_refine_active(work);
@@ -67,6 +89,10 @@ int daqp_ldp(DAQPWorkspace *work){
                     if(work->n_active > 2 && tried_repair != 1 && work->bnb == NULL &&
                             min_D < work->settings->refactor_tol){
                         tried_repair = 1;
+#ifdef DAQP_TRACE_CYCLING
+                        fprintf(stdout, "[daqp %p] iter=%d refactor ill-conditioned working set min_D=%.17g\n",
+                                (void*)work, iter, (double)min_D);
+#endif
                         // Correct LOWER/UPPER (important for equality constraints)
                         for(i = 0; i < work->n_active; i++){
                             if(work->dupper[work->WS[i]]-work->dlower[work->WS[i]] > work->settings->zero_tol)
@@ -92,6 +118,9 @@ int daqp_ldp(DAQPWorkspace *work){
                     // two such attempts and the current solution is accepted.
                     if(work->n_active > 0 && min_D < DAQP_REFINE_PIVOT &&
                             refine_adds < 2){
+#ifdef DAQP_TRACE_CYCLING
+                        fprintf(stdout, "[daqp %p] iter=%d refine active min_D=%.17g\n", (void*)work, iter, (double)min_D);
+#endif
                         daqp_refine_active(work);
                         // A constraint added after the refinement goes through
                         // the cycle guard, like any other addition
@@ -123,18 +152,32 @@ int daqp_ldp(DAQPWorkspace *work){
 
 cycle_guard:
                 warm_phase = 0;
+#ifdef DAQP_TRACE_CYCLING
+                fprintf(stdout, "[daqp %p] iter=%d cycle check fval=%.17g best=%.17g delta=%.17g count=%d\n",
+                        (void*)work, iter, (double)work->fval, (double)best_fval,
+                        (double)(work->fval-best_fval), cycle_counter);
+#endif
                 // Cycle guard
                 if(work->fval-best_fval < work->settings->progress_tol){
                     if(cycle_counter++ > work->settings->cycle_tol){
                         if(tried_repair == 1 || work->bnb != NULL){
                             if(!daqp_set_noise_floor(work)){
+#ifdef DAQP_TRACE_CYCLING
+                                fprintf(stdout, "[daqp %p] iter=%d cycle exit (noise floor unavailable)\n", (void*)work, iter);
+#endif
                                 exitflag = DAQP_EXIT_CYCLE;
                                 break;
                             }
+#ifdef DAQP_TRACE_CYCLING
+                            fprintf(stdout, "[daqp %p] iter=%d enable noise floor\n", (void*)work, iter);
+#endif
                             cycle_counter = 0;
                             best_fval = -1;
                         }
                         else{// Cycling -> Try to reorder and refactorize LDL
+#ifdef DAQP_TRACE_CYCLING
+                            fprintf(stdout, "[daqp %p] iter=%d cycle refactor working set\n", (void*)work, iter);
+#endif
                             tried_repair =1;
                             reset_daqp_workspace(work);
                             daqp_activate_constraints(work);
@@ -174,6 +217,10 @@ cycle_guard:
     }
     // Finalize result before returning
     work->iterations = iter;
+#ifdef DAQP_TRACE_CYCLING
+    fprintf(stdout, "[daqp %p] ldp end iter=%d exit=%d active=%d singular=%d\n",
+            (void*)work, iter, exitflag, work->n_active, work->sing_ind);
+#endif
     return exitflag;
 }
 
