@@ -17,7 +17,6 @@ else()
   set(DAQP_MULTISTAGE_DEFAULT OFF)
 endif()
 option(DAQP_MULTISTAGE "Solver for multistage QPs, as in optimal control (requires BLASFEO)" ${DAQP_MULTISTAGE_DEFAULT})
-option(DAQP_TRACE_CYCLING "Print active-set iteration diagnostics to stderr" OFF)
 add_subdirectory(src)
 add_subdirectory(include)
 add_subdirectory(codegen)
@@ -34,6 +33,11 @@ endif()
 option (PROFILING "Enable profiling" ON)
 if(PROFILING)
   add_compile_definitions(PROFILING)
+endif()
+
+option (DAQP_TRACE "Print the active-set iterations to stderr (for debugging)" OFF)
+if(DAQP_TRACE)
+  add_compile_definitions(DAQP_TRACE)
 endif()
 
 option (SOFT_WEIGHTS "Allow individual weights for the soft constraints" ON)
@@ -90,10 +94,6 @@ target_include_directories(daqpstat PUBLIC
 
 add_library(daqp SHARED ${daqp_src} ${daqp_headers} ${daqp_codegen_src} ${daqp_codegen_headers})
 add_library(daqp::daqp ALIAS daqp)
-if(DAQP_TRACE_CYCLING)
-  target_compile_definitions(daqp PRIVATE DAQP_TRACE_CYCLING)
-  target_compile_definitions(daqpstat PRIVATE DAQP_TRACE_CYCLING)
-endif()
 set_target_properties(daqp PROPERTIES
   VERSION ${PROJECT_VERSION}
   SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}

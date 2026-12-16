@@ -2,9 +2,7 @@
 #include <float.h>
 #include "factorization.h"
 #include "daqp.h"
-#ifdef DAQP_TRACE_CYCLING
-#include <stdio.h>
-#endif
+#include "utils.h"
 
 /* Soft constraints (see types.h for the penalty and its weights, which are
  * uniform if DAQP_NO_SOFT_WEIGHTS is set). A soft constraint contributes
@@ -294,11 +292,8 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     }
     // No constraint is infeasible => return
     if(add_ind == DAQP_EMPTY_IND) return 0;
-#ifdef DAQP_TRACE_CYCLING
-    fprintf(stdout, "[daqp %p] add candidate id=%d side=%c residual=%.17g scaled_tol=%.17g noise=%.17g\n",
-            (void*)work, add_ind, isupper ? 'U' : 'L', (double)min_val,
-            (double)((work->scaling == NULL) ? ep : ep*work->scaling[add_ind]), (double)noise);
-#endif
+    daqp_trace("+ %d:%c  violation=%.2e tol=%.1e noise=%.1e", add_ind, isupper ? 'U' : 'L',
+            -min_val, -((work->scaling == NULL) ? ep : ep*work->scaling[add_ind]), noise);
     // A simple bound would enter: the simple bounds might certify infeasibility instead (Farkas)
     if(add_ind < work->ms && fm){
         if(daqp_box_farkas(work, work->u, work->lam_star, 0)) return -1;
@@ -323,10 +318,6 @@ int daqp_add_infeasible(DAQPWorkspace *work){
         daqp_add_soft(work,add_ind,-min_val);
     else
         daqp_add_constraint(work,add_ind,isupper ? -min_val : min_val);
-#ifdef DAQP_TRACE_CYCLING
-    fprintf(stdout, "[daqp %p] added id=%d active=%d singular=%d\n",
-            (void*)work, add_ind, work->n_active, work->sing_ind);
-#endif
     return 1;
 }
 
@@ -419,10 +410,7 @@ int daqp_remove_blocking(DAQPWorkspace *work){
     }
     if(rm_ind == DAQP_EMPTY_IND){
         if(soft_curv > 0){ // Blocked by the slacks (only when singular)
-#ifdef DAQP_TRACE_CYCLING
-            fprintf(stdout, "[daqp %p] singular direction blocked by soft curvature=%.17g\n",
-                    (void*)work, (double)soft_curv);
-#endif
+            daqp_trace("singular direction blocked by slacks  curvature=%.1e", soft_curv);
             if(work->D[work->sing_ind] < soft_curv) work->D[work->sing_ind] = soft_curv;
             if(work->reuse_ind > work->sing_ind) work->reuse_ind = work->sing_ind;
             work->sing_ind = DAQP_EMPTY_IND;
@@ -435,13 +423,8 @@ int daqp_remove_blocking(DAQPWorkspace *work){
     // the zero slack is what makes the working set rank deficient
     if(singular && alpha <= 0) rm_target = 0;
 
-#ifdef DAQP_TRACE_CYCLING
-    ind = work->WS[rm_ind];
-    fprintf(stdout, "[daqp %p] %s id=%d side=%c singular=%d alpha=%.17g target=%.17g lam=%.17g lam_star=%.17g\n",
-            (void*)work, rm_target == 0 ? "remove" : "slack switch", ind,
-            DAQP_IS_LOWER(ind) ? 'L' : 'U', singular, (double)alpha, (double)rm_target,
-            (double)work->lam[rm_ind], (double)work->lam_star[rm_ind]);
-#endif
+    daqp_trace("%s %d:%c  step=%.2e lam=%.2e lam_star=%.2e", rm_target == 0 ? "-" : "switch slack",
+            work->WS[rm_ind], DAQP_IS_LOWER(work->WS[rm_ind]) ? 'L' : 'U', alpha, work->lam[rm_ind], work->lam_star[rm_ind]);
     // Update lambda
     if(singular)
         for(i = 0; i < work->n_active; i++)

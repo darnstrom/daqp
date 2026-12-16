@@ -101,8 +101,8 @@ If an elimination of equalities turns out inaccurate, the equalities are instead
 
 Derivatives of the solution with respect to the data are given by `daqp_multistage_sensitivity`, see [Sensitivities]({{ '/start/advanced/sensitivity' | relative_url }}).
 
-### Debugging cycling
-Build DAQP with `-DDAQP_TRACE_CYCLING=ON` to print the shared active-set solver's iteration trace to standard error. It includes the working set, lower/upper side, multipliers and LDL pivots, candidate violations, blocking steps, cycle checks and recovery actions. Constraint IDs are zero-based in the stage-by-stage order above; violations and multipliers in the trace are in the normalized internal LDP. Each LDP solve starts a new trace, including inner proximal and branch-and-bound solves. The trace can be large and also applies to dense solves; it is disabled by default.
+### Debugging
+The iterations of the solver can be [traced]({{ '/install/' | relative_url }}#tracing-the-iterations). The constraints are then numbered from zero in the stage-by-stage order above.
 
 ## Semidefinite problems
 If the cost is not strictly convex in the inputs, proximal-point iterations are used, controlled by the [settings]({{ '/parameters/' | relative_url }}#settings) `eps_prox` (negative, the default: when needed; positive: always; zero: never, returning `DAQP_EXIT_NONCONVEX`) and `eta_prox`.
