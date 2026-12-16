@@ -2734,7 +2734,7 @@ int daqp_multistage_sensitivity_point(DAQPWorkspace *work, const c_float *x, con
         memcpy(ow->st[t].dz.pa, x + ow->st[t].nx, ow->st[t].nu*sizeof(c_float));
     }
     memcpy(ow->lamv, lam, ow->m*sizeof(c_float));
-    // The working set: the constraints with a nonzero multiplier at their bound (soft ones also beyond it)
+    // The working set: the constraints with a multiplier larger than their slack (the point can be inexact)
     for(t = 0; t <= ow->N; t++){
         Stage *S = ow->st+t;
         for(i = 0; i < S->nb + S->ng; i++){
@@ -2746,12 +2746,12 @@ int daqp_multistage_sensitivity_point(DAQPWorkspace *work, const c_float *x, con
             if(lam[id] == 0 || fabs(b) >= DAQP_INF) continue;
             if(bnd) v = S->dz.pa[S->idxb[i]];
             else for(j = 0; j < S->nu + S->nx; j++) v += BLASFEO_DMATEL(S->DCt, j, i-S->nb)*S->dz.pa[j];
-            const c_float viol = sgn*(v - b), tol = work->settings->primal_tol*(1 + fabs(b));
-            if(viol < -tol || (viol > tol && !(work->sense[id] & DAQP_SOFT))) continue;
+            const c_float p = fabs(lam[id]) + sgn*(v - b), tol = work->settings->primal_tol*(1 + fabs(b)); // (multiplier - slack)
+            if(p < -tol) continue;
             work->sense[id] |= DAQP_ACTIVE | (sgn < 0 ? DAQP_LOWER : 0);
             if(work->sense[id] & DAQP_SOFT){
                 multistage_soft(work, id, sgn, &irho, &w);
-                if(sgn*lam[id] <= w*(1 + 1e-9)) work->sense[id] |= DAQP_SLACK_FIXED;
+                if(p <= w + tol) work->sense[id] |= DAQP_SLACK_FIXED; // (violation <= w - multiplier)
             }
         }
     }

@@ -83,8 +83,8 @@ int daqp_multistage_duals(DAQPWorkspace *work, c_float *lam, c_float *pi);
 int daqp_multistage_sensitivity(DAQPWorkspace *work, const c_float tau, const DAQPMultistage *seed,
         c_float *dx, c_float *dlam, c_float *dpi);
 // Instead of a solve: x and lam (as res->x and daqp_multistage_duals) as the solution of the data of the latest update
-// for daqp_multistage_sensitivity (also if its factorization failed); the working set is the constraints with a nonzero
-// multiplier at their bound. Returns 1, or 0 if unavailable (no memory for sensitivities, branch and bound)
+// for daqp_multistage_sensitivity (also if its factorization failed); the working set is the constraints with a
+// multiplier larger than their slack. Returns 1, or 0 if unavailable (no memory for sensitivities, branch and bound)
 int daqp_multistage_sensitivity_point(DAQPWorkspace *work, const c_float *x, const c_float *lam);
 // Whether DAQP cannot change the value of constraint id (a zero row of M, or a bound on a fixed x_0)
 int daqp_multistage_fixed_row(const DAQPWorkspace *work, const int id);

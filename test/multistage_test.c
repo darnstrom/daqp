@@ -1288,11 +1288,13 @@ static int check_sensitivity(Gen* g, DAQPWorkspace* w, const double* z, const in
         for(int s = 0; s < 2; s++){ free(zs[s]); free(ls[s]); free(ps[s]); }
     }
     if(ok && !dup) ok = check_smooth(g, w, &sd, &sa, k); // (dup: inconsistent seeds of duplicate equalities)
-    // The solution given instead of solved (daqp_multistage_sensitivity_point): the same derivative unless degenerate
+    // The solution given inexactly instead of solved (daqp_multistage_sensitivity_point): the same derivative unless
+    // degenerate
     if(ok && !dup && !degenerate(g, w, z, lam0)){
-        int *sense0 = malloc(m*sizeof(int)); double *dz2 = malloc(nz*sizeof(double));
+        int *sense0 = malloc(m*sizeof(int)); double *dz2 = malloc(nz*sizeof(double)), *z2 = malloc(nz*sizeof(double));
+        for(int i = 0; i < nz; i++) z2[i] = z[i] + (i%2 ? 1e-5 : -1e-5);
         memcpy(sense0, w->sense, m*sizeof(int));
-        if(!daqp_multistage_sensitivity_point(w, z, lam0) || !daqp_multistage_sensitivity(w, 0, &sd, dz2, NULL, NULL)){
+        if(!daqp_multistage_sensitivity_point(w, z2, lam0) || !daqp_multistage_sensitivity(w, 0, &sd, dz2, NULL, NULL)){
             ok = 0; printf("test %d: sensitivity at a given point unavailable\n", k);
         }
         else{
@@ -1302,7 +1304,7 @@ static int check_sensitivity(Gen* g, DAQPWorkspace* w, const double* z, const in
             if(e > 1e-6*(1+nrm)){ ok = 0; printf("test %d: sensitivity at a given point: error %.2e (norm %.2e)\n", k, e, nrm); }
         }
         memcpy(w->sense, sense0, m*sizeof(int)); // (the working set of the solve, for the following tests)
-        free(sense0); free(dz2);
+        free(sense0); free(dz2); free(z2);
     }
 done:
     free(zq); free(bb); free(lo); free(hi); free(sq); free(sb); free(sdb); free(xq); free(xb); free(xdb);
