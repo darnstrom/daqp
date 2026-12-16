@@ -2,7 +2,9 @@
 #include <float.h>
 #include "factorization.h"
 #include "daqp.h"
+#ifdef DAQP_TRACE
 #include "utils.h"
+#endif
 
 /* Soft constraints (see types.h for the penalty and its weights, which are
  * uniform if DAQP_NO_SOFT_WEIGHTS is set). A soft constraint contributes

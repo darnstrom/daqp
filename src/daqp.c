@@ -1,5 +1,7 @@
 #include "daqp.h"
+#if defined(PROFILING) || defined(DAQP_TRACE)
 #include "utils.h"
+#endif
 
 int daqp_ldp(DAQPWorkspace *work){
     int exitflag=DAQP_EXIT_ITERLIMIT,iter,i,added;

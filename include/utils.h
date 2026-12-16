@@ -71,11 +71,6 @@ void daqp_trace(const char *format, ...);
 void daqp_trace_begin(const DAQPWorkspace *work);
 void daqp_trace_iter(const DAQPWorkspace *work, int iter);
 void daqp_trace_end(const DAQPWorkspace *work, int iter, int exitflag);
-#else
-#define daqp_trace(...) ((void)0)
-#define daqp_trace_begin(work) ((void)0)
-#define daqp_trace_iter(work,iter) ((void)0)
-#define daqp_trace_end(work,iter,exitflag) ((void)0)
 #endif // DAQP_TRACE
 
 # ifdef __cplusplus

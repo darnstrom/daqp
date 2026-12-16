@@ -76,6 +76,14 @@ int daqp_activate_constraints(DAQPWorkspace *work);
 int daqp_reactivate_constraints(DAQPWorkspace *work);
 void daqp_deactivate_constraints(DAQPWorkspace *work);
 
+// Tracing is compiled out by default (see utils.h, which generated code does not include)
+#ifndef DAQP_TRACE
+#define daqp_trace(...) ((void)0)
+#define daqp_trace_begin(work) ((void)0)
+#define daqp_trace_iter(work,iter) ((void)0)
+#define daqp_trace_end(work,iter,exitflag) ((void)0)
+#endif
+
 # ifdef __cplusplus
 }
 # endif // ifdef __cplusplus
