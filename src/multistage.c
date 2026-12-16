@@ -2746,12 +2746,12 @@ int daqp_multistage_sensitivity_point(DAQPWorkspace *work, const c_float *x, con
             if(lam[id] == 0 || fabs(b) >= DAQP_INF) continue;
             if(bnd) v = S->dz.pa[S->idxb[i]];
             else for(j = 0; j < S->nu + S->nx; j++) v += BLASFEO_DMATEL(S->DCt, j, i-S->nb)*S->dz.pa[j];
-            const c_float viol = sgn*(v - b);
-            if(viol < -fabs(lam[id])) continue;
+            const c_float p = fabs(lam[id]) + sgn*(v - b), tol = work->settings->primal_tol*(1 + fabs(b)); // (multiplier - slack)
+            if(p < -tol) continue;
             work->sense[id] |= DAQP_ACTIVE | (sgn < 0 ? DAQP_LOWER : 0);
             if(work->sense[id] & DAQP_SOFT){
                 multistage_soft(work, id, sgn, &irho, &w);
-                if(viol <= w - sgn*lam[id]) work->sense[id] |= DAQP_SLACK_FIXED; // (w - lam: the multiplier of the slack)
+                if(p <= w + tol) work->sense[id] |= DAQP_SLACK_FIXED; // (violation <= w - multiplier)
             }
         }
     }
