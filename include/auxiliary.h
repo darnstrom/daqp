@@ -21,7 +21,7 @@ static inline c_float daqp_soft_rho(DAQPWorkspace *work, const int id){
 #else
     (void)id;
 #endif
-    return work->settings->rho_soft;
+    return work->settings->rho_soft < DAQP_INF ? work->settings->rho_soft : DAQP_INF;
 }
 
 // Linear weight of the active side of constraint id, i.e. what the multiplier

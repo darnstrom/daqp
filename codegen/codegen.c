@@ -310,7 +310,7 @@ void write_daqp_settings_src(FILE*  f, DAQPSettings* settings, const char* prefi
     fprintf(f, "(c_float)%.20f, ", settings->eps_prox);
     fprintf(f, "(c_float)%.20f, ", settings->eta_prox);
 
-    fprintf(f, "(c_float)%.20f,", settings->rho_soft);
+    fprintf(f, "(c_float)%.20f,", settings->rho_soft < DAQP_INF ? settings->rho_soft : DAQP_INF);
 
     fprintf(f, "(c_float)%.20f,", settings->rel_subopt);
     fprintf(f, "(c_float)%.20f,", settings->abs_subopt);
