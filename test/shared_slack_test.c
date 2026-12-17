@@ -84,8 +84,6 @@ static int solve_reference(int n, int m, int ms, int ng, const double *H, const 
 int main(int argc, char **argv){
     int ntests = argc > 1 ? atoi(argv[1]) : 1000, fails = 0, solves = 0;
     srand(argc > 2 ? atoi(argv[2]) : 1);
-    const int no_groups = argc > 3 && atoi(argv[3]) == 1; // (debug: all slacks individual)
-    const int no_elim = argc > 3 && atoi(argv[3]) == 2; // (debug: equalities not eliminated)
     for(int k = 0; k < ntests; k++){
         const int n = 2 + rand()%(NMAX-1), ms = n, mg = 1 + rand()%(2*n), m = ms + mg;
         const int ng = 1 + rand()%GMAX, neq = (k%3 == 2) ? 1 + rand()%(n/2+1) : 0;
@@ -116,7 +114,6 @@ int main(int argc, char **argv){
             else ax = x0[i];
             sense[i] = soft ? DAQP_SOFT : 0;
             group[i] = rand()%(ng+1) - 1; // (ignored for hard constraints)
-            if(no_groups) group[i] = -1;
             if(i >= ms && i < ms + neq){ bu[i] = bl[i] = ax; sense[i] = 0; } // Hard equality (detected from the bounds)
             else if(i < ms && !soft){ bu[i] = 5; bl[i] = -5; } // (x0 is feasible for the hard ones)
             else if(!soft){ bu[i] = ax + 0.5 + fabs(randu()); bl[i] = ax - 0.5 - fabs(randu()); }
@@ -135,7 +132,7 @@ int main(int argc, char **argv){
                 for(int j = 0; j < n; j++) A[(i-ms)*n+j] = sc*A[(i-1-ms)*n+j];
                 bu[i] = bu[i-1] < DAQP_INF ? sc*bu[i-1] : DAQP_INF;
                 bl[i] = bl[i-1] > -DAQP_INF ? sc*bl[i-1] : -DAQP_INF;
-                sense[i] = DAQP_SOFT; group[i] = no_groups ? -1 : group[i-1];
+                sense[i] = DAQP_SOFT; group[i] = group[i-1];
                 rl[i] = rl[i-1]*sc*sc; ru[i] = ru[i-1]*sc*sc; // (the same relaxation in the original units)
             }
             if((sense[i] & DAQP_SOFT) && group[i] >= 0){
@@ -150,11 +147,11 @@ int main(int argc, char **argv){
         DAQPWorkspace work; memset(&work, 0, sizeof(work));
         work.settings = malloc(sizeof(DAQPSettings));
         daqp_default_settings(work.settings);
-        if(neq > 0 && !no_elim) work.settings->eq_reduction = DAQP_EQ_REDUCTION_ON;
+        if(neq > 0) work.settings->eq_reduction = DAQP_EQ_REDUCTION_ON;
         double st;
         if(setup_daqp(&qp, &work, &st) < 0){ printf("test %d: setup failed\n", k); fails++; continue; }
         daqp_set_soft_weights(&work, rl, ru, wl, wu);
-        if(!no_groups && !daqp_set_slack_groups(&work, group)){ printf("test %d: groups rejected\n", k); fails++; continue; }
+        if(!daqp_set_slack_groups(&work, group)){ printf("test %d: groups rejected\n", k); fails++; continue; }
         for(int warm = 0; warm < 2; warm++){
             if(warm){
                 for(int i = 0; i < n; i++) f[i] += 5*randu();

@@ -42,23 +42,13 @@ static inline c_float daqp_soft_penalty(DAQPWorkspace *work, const int id,
     return daqp_soft_rho(work,id)*(lam*lam-w*w);
 }
 
-/* Shared slacks (see daqp_set_slack_groups). The soft constraints of group g
- * that are active at the same side k = 2*g+lower share the slack coordinate
- * t_k of the LDP (with the cost t_k^2/2): the row of constraint id has the
- * entry e = daqp_slack_coef for it (-sqrt(rho) at the upper side and sqrt(rho)
- * at the lower), so a group adds the rank-one block e*e' to M*M', and
- * t_k = -sum e_i*lam_i >= 0. An individual soft constraint is a group of one.
- *
- * A linear weight w is exact through the shift t_k = v_k + omega_k (omega_k =
- * w*sqrt(rho)): w*s + s^2/(2*rho) becomes t_k^2/2 (minus a constant), the
- * members' bounds d are shifted by e*omega_k, and the slack v_k >= 0 becomes
- * the row t_k >= omega_k, with id m+k, entry -1 for t_k and nothing else. It
- * is added when violated and removed when its multiplier vanishes, like any
- * other constraint, so that the slack switches between zero and free without
- * special handling. A side without rows in the working set is decoupled and
- * at its optimum, t_k = omega_k (its slack is zero), so the row is only
- * needed with members: it is added before the first one if omega_k > 0.
- */
+/* Shared slacks (see daqp_set_slack_groups). The members of side k share the LDP
+ * coordinate t_k (cost t_k^2/2) with the entry e = daqp_slack_coef in their rows, so
+ * a side adds the rank-one block e*e' to M*M'. A linear weight w becomes exact by
+ * shifting t_k = v_k + omega_k (omega_k = w*sqrt(rho)): the members' bounds shift by
+ * e*omega_k, and the slack v_k >= 0 is the row t_k >= omega_k (id m+k), which enters
+ * and leaves the working set like any constraint. A side without rows is decoupled
+ * and at t_k = omega_k, so the row is added before its first member. */
 
 // t_k (slack_z) and the number of rows (slack_cnt) of each side for the
 // multipliers lam of the working set
@@ -130,7 +120,7 @@ c_float daqp_max_soft_slack(DAQPWorkspace *work){
     daqp_slack_group_sums(work,work->lam_star);
     for(i = 0; i < work->n_active; i++){
         const int id = work->WS[i];
-        if(!DAQP_IS_SOFT(id) || id >= work->m) continue;
+        if(!DAQP_IS_SOFT(id)) continue;
         c_float s = daqp_soft_slack(work,i);
         if(s < 0) s = -s;
         if(work->scaling != NULL) s /= work->scaling[id]; // Undo the normalization
@@ -258,7 +248,7 @@ void daqp_compute_primal_and_fval(DAQPWorkspace *work){
                 work->u[j]-=Mi[j]*li;
         }
         if(DAQP_IS_SOFT(id)){
-            if(daqp_slack_group(work,id) < 0)
+            if(daqp_slack_key(work,id) < 0)
                 fval += has_l1 ? daqp_soft_penalty(work,id,li)
                     : work->settings->rho_soft*li*li;
             work->sense[id] &= ~DAQP_SLACK_SWITCHED;
@@ -315,8 +305,9 @@ static int daqp_feasibility_mode(const DAQPWorkspace *work){
 // by daqp_compute_primal_and_fval; that of a side without rows is zero)
 static inline void daqp_shared_slack_bounds(DAQPWorkspace *work, const int j,
         c_float *du, c_float *dl){
-    const int g = (work->sense[j] & DAQP_SOFT) ? work->slack_group[j] : -1;
     *du = work->dupper[j]; *dl = work->dlower[j];
+    if(work->slack_group == NULL || !(work->sense[j] & DAQP_SOFT)) return;
+    const int g = work->slack_group[j];
     if(g < 0) return;
     if(work->slack_cnt[2*g] > 0)
         *du += sqrt(daqp_soft_rho_side(work,j,0))*(work->slack_z[2*g]-work->slack_w[2*g]);
@@ -351,8 +342,7 @@ int daqp_add_infeasible(DAQPWorkspace *work){
         disp+=work->n-j;
         bound = (work->scaling == NULL) ? ep : ep*work->scaling[j];
         if(bound > noise) bound = noise;
-        if(shared) daqp_shared_slack_bounds(work,j,&du,&dl);
-        else{ du = work->dupper[j]; dl = work->dlower[j]; }
+        daqp_shared_slack_bounds(work,j,&du,&dl);
         min_cand = du-Mu;
         if(min_cand < min_val && min_cand < bound){
             add_ind = j; isupper = 1;
@@ -380,11 +370,7 @@ int daqp_add_infeasible(DAQPWorkspace *work){
         disp+=work->n;
         // Most constraints are ruled out by their violation alone
         if(work->dupper[j]-Mu >= min_val && Mu-work->dlower[j] >= min_val) continue;
-        if(shared){
-            daqp_shared_slack_bounds(work,j,&du,&dl);
-            if(du-Mu >= min_val && Mu-dl >= min_val) continue;
-        }
-        else{ du = work->dupper[j]; dl = work->dlower[j]; }
+        daqp_shared_slack_bounds(work,j,&du,&dl);
         bound = (work->scaling == NULL) ? ep : ep*work->scaling[j];
         if(bound > noise) bound = noise;
 
@@ -463,47 +449,28 @@ void daqp_compute_Mu(DAQPWorkspace *work){
     }
     daqp_M_times(work->M,work->u,work->m-work->ms,work->n,work->Mu,NULL);
 }
-// Lower bound sum rho*p_i^2 (free soft slacks) on the dual curvature along the
-// singular direction p = lam_star; zero if the slacks only carry rounding. For
-// shared slacks, the curvature is sum (c'p)^2 over the group sides, which can
-// vanish exactly (a genuine dependency through the slack). *rounding is set if
-// the free slacks only carry rounding in the direction (so that they cannot
-// block it), *rounding_shared if that holds for the shared slacks.
-static c_float daqp_soft_curvature(DAQPWorkspace *work, int *rounding,
-        int *rounding_shared){
+// Lower bound on the dual curvature along the singular direction p = lam_star from
+// the free soft slacks: sum rho*p_i^2, and (e'p)^2 for each shared slack, which can
+// vanish exactly (a dependency through the slack). *rounding: they only carry rounding.
+static c_float daqp_soft_curvature(DAQPWorkspace *work, int *rounding){
     int i, k;
-    c_float c = 0, ps = 0, pp = 0, cg = 0, rg = 0, pg = 0;
+    c_float c = 0, r = 0, ps = 0, pp = 0;
+    for(k = 0; k < 2*work->n_slack_groups; k++) work->slack_z[k] = 0; // (scratch)
     for(i = 0; i <= work->sing_ind; i++){
         const int id = work->WS[i];
         const c_float p2 = work->lam_star[i]*work->lam_star[i];
         pp += p2;
         if(DAQP_IS_SOFT(id) && DAQP_IS_SLACK_FREE(id)){
             const c_float rho = daqp_soft_rho(work,id);
-            if(daqp_slack_key(work,id) < 0){
-                c += rho*p2;
-                ps += p2;
-            }
-            else{
-                rg += rho*p2;
-                pg += p2;
-            }
+            ps += p2;
+            r += rho*p2;
+            if((k = daqp_slack_key(work,id)) < 0) c += rho*p2;
+            else work->slack_z[k] -= daqp_slack_coef(work,id)*work->lam_star[i];
         }
     }
+    for(k = 0; k < 2*work->n_slack_groups; k++) c += work->slack_z[k]*work->slack_z[k];
     *rounding = ps <= DAQP_SOFT_CURV_TOL*pp;
-    *rounding_shared = pg <= DAQP_SOFT_CURV_TOL*pp;
-    if(*rounding) c = 0;
-    if(!*rounding_shared){
-        // slack_z is scratch here (it is formed again for the primal iterate)
-        for(i = 0; i < 2*work->n_slack_groups; i++) work->slack_z[i] = 0;
-        for(i = 0; i <= work->sing_ind; i++){
-            const int id = work->WS[i];
-            if((k = daqp_slack_key(work,id)) < 0) continue;
-            work->slack_z[k] -= daqp_slack_coef(work,id)*work->lam_star[i];
-        }
-        for(i = 0; i < 2*work->n_slack_groups; i++) cg += work->slack_z[i]*work->slack_z[i];
-        if(cg > DAQP_SOFT_CURV_TOL*rg) c += cg;
-    }
-    return c;
+    return (*rounding || c <= DAQP_SOFT_CURV_TOL*r) ? 0 : c;
 }
 
 /* Step lam toward lam_star (along lam_star if singular) until a multiplier
@@ -520,15 +487,11 @@ int daqp_remove_blocking(DAQPWorkspace *work){
     const c_float tol = singular ? work->settings->zero_tol : work->settings->dual_tol;
     // A free slack regularizes its row, so an exact singular direction has no component on it:
     // if the free slacks only carry rounding in the direction, they cannot block it
-    int rounding = 1, rounding_shared = 1;
-    const c_float soft_curv = singular ? daqp_soft_curvature(work,&rounding,&rounding_shared) : 0;
-    if(singular && soft_curv == 0)
-        for(i = 0; i <= work->sing_ind; i++){
-            const int id = work->WS[i];
-            if(DAQP_IS_SOFT(id) && DAQP_IS_SLACK_FREE(id) &&
-                    (daqp_slack_key(work,id) < 0 ? rounding : rounding_shared))
-                work->lam_star[i] = 0;
-        }
+    int rounding = 0;
+    const c_float soft_curv = singular ? daqp_soft_curvature(work,&rounding) : 0;
+    if(singular && rounding)
+        for(i = 0; i <= work->sing_ind; i++)
+            if(DAQP_IS_SOFT(work->WS[i]) && DAQP_IS_SLACK_FREE(work->WS[i])) work->lam_star[i] = 0;
 
     for(i = 0; i < work->n_active; i++){
         ind = work->WS[i];
@@ -856,9 +819,7 @@ int daqp_implied_last(DAQPWorkspace *work){
     daqp_compute_singular_direction(work);
     for(i = 0; i <= work->sing_ind; i++){
         id = work->WS[i];
-        term = (DAQP_IS_LOWER(id) ? work->dlower[id] : work->dupper[id]);
-        if(daqp_slack_key(work,id) >= 0) term += daqp_soft_shift(work,id); // (shared slack)
-        term *= work->lam_star[i];
+        term = work->lam_star[i]*(DAQP_IS_LOWER(id) ? work->dlower[id] : work->dupper[id]);
         residual += term;
         scale += term < 0 ? -term : term;
         if(i < work->sing_ind && !DAQP_IS_IMMUTABLE(id) && (DAQP_IS_SOFT(id) ||
@@ -1067,7 +1028,7 @@ void daqp_refine_active(DAQPWorkspace *work){
     c_float fval = 0;
     for(i=0; i<work->n_active; i++){
         id = work->WS[i];
-        if(DAQP_IS_SOFT(id) && daqp_slack_group(work,id) < 0)
+        if(DAQP_IS_SOFT(id) && daqp_slack_key(work,id) < 0)
             fval += daqp_soft_penalty(work,id,work->lam_star[i]);
     }
     for(j=0; j<work->n; j++)

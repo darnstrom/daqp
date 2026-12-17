@@ -379,13 +379,9 @@ typedef struct{
     // Implicit M (NULL if M is formed); last, to keep the layout above
     DAQPMOperator* Mop;
 
-    /* Shared slacks (see daqp_set_slack_groups; NULL if there are none).
-     * Soft constraints with the same group id g >= 0 share their slacks: one
-     * relaxes the upper sides of all of them, and one the lower sides. Side
-     * k = 2*g+lower has the row t_k >= omega_k with id m+k, so sense, dupper,
-     * dlower and scaling have m+2*n_slack_groups entries. The arrays are last
-     * to keep the layout above.
-     */
+    /* Shared slacks (see daqp_set_slack_groups; NULL if there are none). Side
+     * k = 2*g+lower of group g has the row t_k >= omega_k with id m+k (see auxiliary.c).
+     * Last, to keep the layout above. */
     int *slack_group; // Group id per constraint (-1: an individual slack)
     int n_slack_groups;
     c_float *slack_z; // Slack coordinate t_k per group side

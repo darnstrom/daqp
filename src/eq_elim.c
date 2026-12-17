@@ -1194,7 +1194,7 @@ int daqp_eq_install(DAQPWorkspace* work){
     d->slack_group = NULL;
     if(work->slack_group != NULL){
         const int mr = eq->mr;
-        if(eq->group_r == NULL) eq->group_r = malloc((size_t)(mr > 0 ? mr : 1)*sizeof(int));
+        if(eq->group_r == NULL) eq->group_r = malloc((size_t)mr*sizeof(int));
         d->slack_group = eq->group_r;
         for(c = 0; c < mr; c++) d->slack_group[c] = work->slack_group[eq->keep[c]];
     }

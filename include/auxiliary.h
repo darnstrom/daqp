@@ -21,12 +21,6 @@ static inline int daqp_slack_key(const DAQPWorkspace *work, const int id){
     return 2*work->slack_group[id] + (DAQP_IS_LOWER(id) ? 1 : 0);
 }
 
-// Group of the shared slack of constraint id (-1 if its slack is its own)
-static inline int daqp_slack_group(const DAQPWorkspace *work, const int id){
-    const int k = daqp_slack_key(work,id);
-    return k < 0 ? -1 : k/2;
-}
-
 // Reciprocal quadratic weight of the given side of constraint id (zero selects
 // settings->rho_soft, which is given in the normalized formulation, except for
 // a shared slack, which relaxes all of its constraints by the same amount in
@@ -41,7 +35,7 @@ static inline c_float daqp_soft_rho_side(DAQPWorkspace *work, const int id,
     (void)lower;
 #endif
     if(rho == 0){
-        if(daqp_slack_group(work,id) < 0) return work->settings->rho_soft;
+        if(daqp_slack_key(work,id) < 0) return work->settings->rho_soft;
         rho = work->settings->rho_soft;
     }
     return work->scaling ? rho*work->scaling[id]*work->scaling[id] : rho;
@@ -54,7 +48,6 @@ static inline c_float daqp_soft_rho(DAQPWorkspace *work, const int id){
 
 // Entry of the row of (active) constraint id for its shared slack t_k
 static inline c_float daqp_slack_coef(DAQPWorkspace *work, const int id){
-    if(id >= work->m) return -1;
     const c_float c = sqrt(daqp_soft_rho(work,id));
     return DAQP_IS_LOWER(id) ? c : -c;
 }
@@ -77,7 +70,6 @@ static inline c_float daqp_soft_w(DAQPWorkspace *work, const int id){
 // Shared slacks (see auxiliary.c)
 void daqp_slack_group_sums(DAQPWorkspace *work, const c_float *lam);
 int daqp_n_soft_columns(DAQPWorkspace *work, const int n_ws, const int extra);
-
 
 void daqp_remove_constraint(DAQPWorkspace* work, const int rm_ind);
 void daqp_add_constraint(DAQPWorkspace *work, const int add_ind, c_float lam);
