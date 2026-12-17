@@ -54,6 +54,8 @@ int  daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_fl
         const c_float *w_l, const c_float *w_u);
 // Call after writing settings->rho_soft or settings->w_soft on a live workspace.
 void daqp_refresh_soft_weights(DAQPWorkspace *work);
+// Shared slacks: one group id per constraint (-1: own slack; see api.c)
+int  daqp_set_slack_groups(DAQPWorkspace *work, const int *groups);
 
 void free_daqp_ldp(DAQPWorkspace *work);
 void free_daqp_workspace(DAQPWorkspace *work);

@@ -8,19 +8,34 @@ extern "C" {
 #include "types.h"
 #include "constants.h"
 
-// Reciprocal quadratic weight of the active side of constraint id (zero
-// selects settings->rho_soft, which is given in the normalized formulation)
-static inline c_float daqp_soft_rho(DAQPWorkspace *work, const int id){
+// Group of the shared slack of constraint id (-1 if its slack is its own)
+static inline int daqp_slack_group(const DAQPWorkspace *work, const int id){
+    return (work->slack_group != NULL && (work->sense[id] & DAQP_SOFT))
+        ? work->slack_group[id] : -1;
+}
+
+// Reciprocal quadratic weight of the given side of constraint id (zero selects
+// settings->rho_soft, which is given in the normalized formulation, except for
+// a shared slack, which relaxes all of its constraints by the same amount in
+// their original units)
+static inline c_float daqp_soft_rho_side(DAQPWorkspace *work, const int id,
+        const int lower){
+    c_float rho = 0;
 #ifdef DAQP_SOFT_WEIGHTS
-    if(work->rho_ls != NULL){
-        const c_float rho = DAQP_IS_LOWER(id) ? work->rho_ls[id] : work->rho_us[id];
-        if(rho != 0)
-            return work->scaling ? rho*work->scaling[id]*work->scaling[id] : rho;
-    }
+    if(work->rho_ls != NULL) rho = lower ? work->rho_ls[id] : work->rho_us[id];
 #else
-    (void)id;
+    (void)lower;
 #endif
-    return work->settings->rho_soft;
+    if(rho == 0){
+        if(daqp_slack_group(work,id) < 0) return work->settings->rho_soft;
+        rho = work->settings->rho_soft;
+    }
+    return work->scaling ? rho*work->scaling[id]*work->scaling[id] : rho;
+}
+
+// Reciprocal quadratic weight of the active side of constraint id
+static inline c_float daqp_soft_rho(DAQPWorkspace *work, const int id){
+    return daqp_soft_rho_side(work,id,DAQP_IS_LOWER(id) ? 1 : 0);
 }
 
 // Linear weight of the active side of constraint id, i.e. what the multiplier
@@ -37,6 +52,11 @@ static inline c_float daqp_soft_w(DAQPWorkspace *work, const int id){
 #endif
     return work->settings->w_soft;
 }
+
+// Shared slacks (see auxiliary.c)
+void daqp_slack_group_sums(DAQPWorkspace *work, const c_float *lam);
+int daqp_n_soft_columns(DAQPWorkspace *work, const int n_ws, const int extra);
+int daqp_check_slack_groups(DAQPWorkspace *work);
 
 void daqp_remove_constraint(DAQPWorkspace* work, const int rm_ind);
 void daqp_add_constraint(DAQPWorkspace *work, const int add_ind, c_float lam);

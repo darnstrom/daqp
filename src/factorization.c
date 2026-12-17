@@ -1,6 +1,7 @@
 #include "factorization.h"
 #include "auxiliary.h"
 #include <float.h>
+#include <math.h>
 
  // Necessary to retain accuracy when FAST_MATH is used 
 static c_float dot_row(const c_float* a, const c_float* b, const int n){
@@ -66,6 +67,9 @@ void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float r
         sum = dot_row(Mi+start_col,Mi+start_col,end_col-start_col);
 
     // A nonzero rho marks a free soft slack and contributes to the diagonal
+    // (and, if the slack is shared, sqrt(rho*rho_k) to the rows k that share it)
+    const int group = rho != 0 ? daqp_slack_group(work,add_ind) : -1;
+    const int lower = DAQP_IS_LOWER(add_ind) ? 1 : 0;
     if(rho != 0){
         sum += rho;
         ns_active++;
@@ -104,8 +108,14 @@ void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float r
         else
             sum = j < end_k ? dot_row(Mk+j,Mi+j,end_k-j) : 0;
 
+        if(group >= 0 && daqp_slack_group(work,id) == group &&
+                (DAQP_IS_LOWER(id) ? 1 : 0) == lower && DAQP_IS_SLACK_FREE(id))
+            sum += sqrt(rho*daqp_soft_rho(work,id));
         work->L[new_L_start+i] = sum;
     }
+    // Shared slacks count once in the rank (see daqp_n_soft_columns)
+    if(work->slack_group != NULL)
+        ns_active = daqp_n_soft_columns(work,work->n_active,rho != 0 ? add_ind : DAQP_EMPTY_IND);
     //Forward substitution: l <-- L\(Mk*m)
     daqp_solve_L(work->L, work->L+new_L_start, 0, work->n_active);
 

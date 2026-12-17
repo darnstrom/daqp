@@ -188,6 +188,7 @@ typedef struct{
     int n_prox;
     int *bin_ids; // Binary constraints (if BnB)
     int nb;
+    int *slack_group;
 }DAQPLDPData;
 
 /*
@@ -254,6 +255,7 @@ typedef struct{
     c_float* blr;
     int* sr;
     c_float* rho_r; // Soft weights of the reduced constraints (one block)
+    int* group_r; // Slack groups of the reduced constraints
     // The LDP of the problem that is not in the workspace (the reduced one,
     // unless it is installed)
     DAQPLDPData other;
@@ -375,6 +377,16 @@ typedef struct{
 
     // Implicit M (NULL if M is formed); last, to keep the layout above
     DAQPMOperator* Mop;
+
+    /* Shared slacks (see daqp_set_slack_groups; NULL if there are none).
+     * Soft constraints with the same group id g >= 0 share their slacks: one
+     * relaxes the upper sides of all of them, and one the lower sides. The
+     * arrays are last to keep the layout above.
+     */
+    int *slack_group; // Group id per constraint (-1: an individual slack)
+    int n_slack_groups;
+    c_float *slack_z; // Weighted slack per group side (index 2*g+lower)
+    int *slack_mark; // Scratch per group side
 }DAQPWorkspace;
 
 # ifdef __cplusplus

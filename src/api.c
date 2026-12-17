@@ -24,6 +24,11 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
         return;
     }
     reduced = daqp_eq_install(work);
+    if(!daqp_check_slack_groups(work)){
+        res->exitflag = DAQP_EXIT_UNSUPPORTED;
+        if(reduced) daqp_eq_restore(work);
+        return;
+    }
 #ifdef PROFILING
     DAQPtimer timer;
     tic(&timer);
@@ -380,6 +385,11 @@ void free_daqp_ldp(DAQPWorkspace *work){
     work->rho_us = NULL;
     work->w_ls = NULL;
     work->w_us = NULL;
+    free(work->slack_group); // Single block for the groups and their scratch
+    work->slack_group = NULL;
+    work->slack_z = NULL;
+    work->slack_mark = NULL;
+    work->n_slack_groups = 0;
 
     work->sense = NULL;
 }
@@ -454,6 +464,10 @@ void init_daqp_workspace(DAQPWorkspace *work, int n){
     work->eq = NULL;
     work->timer = NULL;
     work->Mop = NULL;
+    work->slack_group = NULL;
+    work->slack_z = NULL;
+    work->slack_mark = NULL;
+    work->n_slack_groups = 0;
 
     reset_daqp_workspace(work);
 }
@@ -529,6 +543,52 @@ int daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_flo
         if(w_u != NULL) work->w_us[i] = w_u[i];
     }
     daqp_refresh_soft_weights(work);
+    return 1;
+}
+
+/*
+ * Shared slacks (one entry per constraint of the original problem): the soft
+ * constraints with the same group id g >= 0 share their slacks, as in the
+ * idxs_rev of acados/HPIPM. A single slack s_u relaxes the upper sides of all
+ * of them and s_l the lower sides,
+ *     l_i - s_l <= a_i'x <= u_i + s_u,
+ * with the penalty s_u^2/(2 rho) + s_l^2/(2 rho) (rho: the reciprocal weight
+ * from daqp_set_soft_weights; a zero weight selects settings->rho_soft, here
+ * in the original units). Members with different weights rho_i are relaxed
+ * by sqrt(rho_i/rho)*s instead. Only the quadratic penalty (w = 0) is
+ * supported, and not for AVIs, hierarchical or multistage problems (the solve
+ * then returns DAQP_EXIT_UNSUPPORTED). An id of -1 (or groups = NULL, which
+ * removes all groups) gives the constraint a slack of its own.
+ * Returns 1 if successful, 0 otherwise (a negative id below -1, or no memory).
+ */
+int daqp_set_slack_groups(DAQPWorkspace *work, const int *groups){
+    int i, ng = 0;
+    const int m = work->m;
+    if(DAQP_IS_REDUCED(work) && work->eq->installed) return 0;
+    if(groups != NULL)
+        for(i = 0; i < m; i++){
+            if(groups[i] < -1) return 0;
+            if(groups[i] >= ng) ng = groups[i]+1;
+        }
+    free(work->slack_group);
+    work->slack_group = NULL;
+    work->slack_z = NULL;
+    work->slack_mark = NULL;
+    work->n_slack_groups = 0;
+    if(ng > 0){
+        // One block: the groups, the marks (2*ng), then the slacks (2*ng, aligned)
+        const size_t ni = (size_t)m + 2*(size_t)ng;
+        const size_t off = (ni*sizeof(int) + sizeof(c_float)-1)/sizeof(c_float);
+        c_float *block = malloc((off + 2*(size_t)ng)*sizeof(c_float));
+        if(block == NULL) return 0;
+        work->slack_group = (int*)block;
+        work->slack_mark = work->slack_group + m;
+        work->slack_z = block + off;
+        for(i = 0; i < m; i++) work->slack_group[i] = groups[i];
+        for(i = 0; i < 2*ng; i++){ work->slack_mark[i] = 0; work->slack_z[i] = 0; }
+        work->n_slack_groups = ng;
+    }
+    daqp_refresh_soft_weights(work); // The factorization of active soft constraints changes
     return 1;
 }
 
