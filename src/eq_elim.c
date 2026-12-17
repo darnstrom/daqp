@@ -486,6 +486,7 @@ static void eq_free_reduced_ldp(DAQPEqElim* eq){
     eq->rho_r = NULL;
     free(eq->group_r);
     eq->group_r = NULL;
+    eq->rows_r = 0; // (the arrays of the constraints are allocated again)
 }
 
 // Storage of the LDP of the reduced problem (which has no simple bounds)

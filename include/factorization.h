@@ -15,6 +15,8 @@ static inline c_float daqp_dot_inline(const c_float* v1, const c_float* v2, cons
 }
 // Row of M for general constraint id; only the first *len elements can be nonzero
 static inline const c_float* daqp_M_row(DAQPWorkspace *work, const int id, int* len){
+    static const c_float zero_row[1] = {0};
+    if(id >= work->m){ *len = 0; return zero_row; } // The rows t_k >= omega_k of shared slacks
     if(work->Mop != NULL)
         return work->Mop->row(work->Mop->data, id-work->ms, len);
     *len = work->n;

@@ -67,9 +67,9 @@ void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float r
         sum = dot_row(Mi+start_col,Mi+start_col,end_col-start_col);
 
     // A nonzero rho marks a free soft slack and contributes to the diagonal
-    // (and, if the slack is shared, sqrt(rho*rho_k) to the rows k that share it)
-    const int group = rho != 0 ? daqp_slack_group(work,add_ind) : -1;
-    const int lower = DAQP_IS_LOWER(add_ind) ? 1 : 0;
+    // (and, if the slack is shared, e*e_k to the rows k that share it)
+    const int key = rho != 0 ? daqp_slack_key(work,add_ind) : -1;
+    const c_float e_add = key >= 0 ? daqp_slack_coef(work,add_ind) : 0;
     if(rho != 0){
         sum += rho;
         ns_active++;
@@ -101,16 +101,17 @@ void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float r
         // Rows can only overlap where both can be nonzero
         if(end_k > end_col) end_k = end_col;
         // Multiply Mk*Mi (NULL signify unity)
-        if(Mk == NULL)
+        if(id >= work->m || add_ind >= work->m)
+            sum = 0; // A row t_k >= omega_k of a shared slack has no x part
+        else if(Mk == NULL)
             sum = (Mi ==NULL) ? 0 : Mi[j];
         else if(Mi == NULL)
             sum = Mk[j];
         else
             sum = j < end_k ? dot_row(Mk+j,Mi+j,end_k-j) : 0;
 
-        if(group >= 0 && daqp_slack_group(work,id) == group &&
-                (DAQP_IS_LOWER(id) ? 1 : 0) == lower && DAQP_IS_SLACK_FREE(id))
-            sum += sqrt(rho*daqp_soft_rho(work,id));
+        if(key >= 0 && daqp_slack_key(work,id) == key && DAQP_IS_SLACK_FREE(id))
+            sum += e_add*daqp_slack_coef(work,id);
         work->L[new_L_start+i] = sum;
     }
     // Shared slacks count once in the rank (see daqp_n_soft_columns)

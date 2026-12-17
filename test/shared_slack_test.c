@@ -1,11 +1,12 @@
 // Shared slacks (daqp_set_slack_groups) in random dense QPs, compared with the
 // equivalent QP in which the shared slacks are explicit variables: group g has
-// the variables z_u and z_l (Hessian I), and its constraint i the rows
+// the variables z_u, z_l >= 0 (Hessian I), and its constraint i the rows
 //     a_i'x - sqrt(rho_u,i) z_u <= u_i,    a_i'x + sqrt(rho_l,i) z_l >= l_i
-// (so that s = sqrt(rho) z has the penalty s^2/(2 rho)). Soft constraints
-// without a group, and simple bounds in groups, are included, the weights of
-// a group's constraints are equal or not, and the solves are cold, warm
-// (after a change of f), and with hard equalities that are eliminated.
+// (so that s = sqrt(rho) z has the penalty w*s + s^2/(2 rho), with the linear
+// cost w*sqrt(rho) for z). Soft constraints without a group (also with linear
+// weights), simple bounds in groups, groups without linear weights, and
+// unequal quadratic weights in a group are included, and the solves are cold,
+// warm (after a change of f), and with hard equalities that are eliminated.
 //
 // Build: gcc -O2 -Iinclude test/shared_slack_test.c build/libdaqpstat.a -lm
 #include "api.h"
@@ -20,15 +21,17 @@
 #define MMAX 60
 #define GMAX 6
 #define NR (NMAX+2*GMAX)
-#define MR (NMAX+2*MMAX+2*NMAX)
+#define MR (NMAX+2*MMAX+2*NMAX+2*GMAX)
 
 static double randu(void){ return 2.0*rand()/RAND_MAX-1; }
 
 // The reference problem with explicit slack variables
 static int solve_reference(int n, int m, int ms, int ng, const double *H, const double *f,
         const double *A, const double *bu, const double *bl, const int *sense, const int *group,
-        const double *rl, const double *ru, double *x, double *fval){
+        const double *rl, const double *ru, const double *wl, const double *wu, double *x, double *fval){
     static double Hr[NR*NR], Ar[MR*NR], bur[MR+NMAX], blr[MR+NMAX], rlr[MR+NMAX], rur[MR+NMAX], xr[NR], lam[MR+NMAX];
+    static double wlr[MR+NMAX], wur[MR+NMAX];
+    double omega[2*GMAX] = {0};
     static int sr[MR+NMAX];
     const int nr = n + 2*ng;
     int i, j, k = ms; // (rows of the reference; the simple bounds are kept first)
@@ -40,7 +43,7 @@ static int solve_reference(int n, int m, int ms, int ng, const double *H, const 
         const int g = (sense[i] & DAQP_SOFT) ? group[i] : -1;
         if(i < ms){ // Simple bound: relaxed by explicit rows if in a group
             bur[i] = g < 0 ? bu[i] : DAQP_INF; blr[i] = g < 0 ? bl[i] : -DAQP_INF;
-            sr[i] = g < 0 ? sense[i] : 0; rlr[i] = rl[i]; rur[i] = ru[i];
+            sr[i] = g < 0 ? sense[i] : 0; rlr[i] = rl[i]; rur[i] = ru[i]; wlr[i] = wl[i]; wur[i] = wu[i];
             if(g < 0) continue;
         }
         for(int side = 0; side < 2; side++){ // (0: upper, 1: lower)
@@ -52,17 +55,24 @@ static int solve_reference(int n, int m, int ms, int ng, const double *H, const 
             if(g < 0){ bur[k] = bu[i]; blr[k] = bl[i]; sr[k] = sense[i]; }
             else if(side == 0){ row[n+2*g] = -sqrt(ru[i]); bur[k] = bu[i]; blr[k] = -DAQP_INF; sr[k] = 0; }
             else{ row[n+2*g+1] = sqrt(rl[i]); bur[k] = DAQP_INF; blr[k] = bl[i]; sr[k] = 0; }
-            rlr[k] = rl[i]; rur[k] = ru[i];
+            rlr[k] = rl[i]; rur[k] = ru[i]; wlr[k] = wl[i]; wur[k] = wu[i];
+            if(g >= 0) omega[2*g+side] = side == 0 ? wu[i]*sqrt(ru[i]) : wl[i]*sqrt(rl[i]);
             k++;
         }
     }
+    for(int z = 0; z < 2*ng; z++){ // z >= 0
+        double *row = Ar+(k-ms)*nr;
+        for(j = 0; j < nr; j++) row[j] = (j == n+z);
+        bur[k] = DAQP_INF; blr[k] = 0; sr[k] = 0; rlr[k] = rur[k] = wlr[k] = wur[k] = 0;
+        k++;
+    }
     double fr[NR];
-    for(i = 0; i < nr; i++) fr[i] = i < n ? f[i] : 0;
+    for(i = 0; i < nr; i++) fr[i] = i < n ? f[i] : omega[i-n];
     DAQPProblem qp = {nr, k, ms, Hr, fr, Ar, bur, blr, sr, NULL, 0, 0};
     DAQPWorkspace work; memset(&work, 0, sizeof(work));
     double st;
     if(setup_daqp(&qp, &work, &st) < 0) return -100;
-    daqp_set_soft_weights(&work, rlr, rur, NULL, NULL);
+    daqp_set_soft_weights(&work, rlr, rur, wlr, wur);
     DAQPResult res; res.x = xr; res.lam = lam;
     daqp_solve(&res, &work);
     for(i = 0; i < n; i++) x[i] = xr[i];
@@ -82,14 +92,20 @@ int main(int argc, char **argv){
         const int equal_weights = k%2;
         static double H[NMAX*NMAX], f[NMAX], A[MMAX*NMAX], bu[MMAX+NMAX], bl[MMAX+NMAX];
         static double rl[MMAX+NMAX], ru[MMAX+NMAX], x[NMAX], xr[NMAX], lam[MMAX+NMAX], x0[NMAX];
+        static double wl[MMAX+NMAX], wu[MMAX+NMAX];
         static int sense[MMAX+NMAX], group[MMAX+NMAX];
-        double grl[GMAX], gru[GMAX];
+        double grl[GMAX], gru[GMAX], gwl[GMAX], gwu[GMAX]; // (gw: w*sqrt(rho), equal in a group side)
         memset(H, 0, sizeof(H));
         for(int i = 0; i < n; i++) H[i*n+i] = 1e-2;
         for(int l = 0; l < n; l++){ double wv[NMAX]; for(int i = 0; i < n; i++) wv[i] = randu();
             for(int i = 0; i < n; i++) for(int j = 0; j < n; j++) H[i*n+j] += wv[i]*wv[j]/n; }
         for(int i = 0; i < n; i++){ f[i] = 10*randu(); x0[i] = randu(); }
-        for(int g = 0; g < ng; g++){ grl[g] = pow(10, 2*randu()); gru[g] = pow(10, 2*randu()); }
+        for(int g = 0; g < ng; g++){
+            grl[g] = pow(10, 2*randu()); gru[g] = pow(10, 2*randu());
+            // Linear weights (none in every fifth problem, and in a third of the sides)
+            gwl[g] = (k%5 == 4 || rand()%3 == 0) ? 0 : pow(10, randu());
+            gwu[g] = (k%5 == 4 || rand()%3 == 0) ? 0 : pow(10, randu());
+        }
         for(int i = 0; i < m; i++){
             const int soft = i < neq + ms ? (i < ms && rand()%3 == 0) : rand()%4 != 0;
             double ax = 0;
@@ -122,6 +138,10 @@ int main(int argc, char **argv){
                 sense[i] = DAQP_SOFT; group[i] = no_groups ? -1 : group[i-1];
                 rl[i] = rl[i-1]*sc*sc; ru[i] = ru[i-1]*sc*sc; // (the same relaxation in the original units)
             }
+            if((sense[i] & DAQP_SOFT) && group[i] >= 0){
+                wl[i] = gwl[group[i]]/sqrt(rl[i]); wu[i] = gwu[group[i]]/sqrt(ru[i]);
+            }
+            else{ wl[i] = rand()%2 ? 0 : pow(10, randu()); wu[i] = rand()%2 ? 0 : pow(10, randu()); }
         }
         // Shared slacks, cold and warm after a change of f
         static int sw[MMAX+NMAX];
@@ -133,7 +153,7 @@ int main(int argc, char **argv){
         if(neq > 0 && !no_elim) work.settings->eq_reduction = DAQP_EQ_REDUCTION_ON;
         double st;
         if(setup_daqp(&qp, &work, &st) < 0){ printf("test %d: setup failed\n", k); fails++; continue; }
-        daqp_set_soft_weights(&work, rl, ru, NULL, NULL);
+        daqp_set_soft_weights(&work, rl, ru, wl, wu);
         if(!no_groups && !daqp_set_slack_groups(&work, group)){ printf("test %d: groups rejected\n", k); fails++; continue; }
         for(int warm = 0; warm < 2; warm++){
             if(warm){
@@ -141,7 +161,7 @@ int main(int argc, char **argv){
                 daqp_update_ldp(DAQP_UPDATE_v, &work, &qp);
             }
             double fr = 0;
-            const int ef_ref = solve_reference(n, m, ms, ng, H, f, A, bu, bl, sense, group, rl, ru, xr, &fr);
+            const int ef_ref = solve_reference(n, m, ms, ng, H, f, A, bu, bl, sense, group, rl, ru, wl, wu, xr, &fr);
             DAQPResult res; res.x = x; res.lam = lam;
             daqp_solve(&res, &work);
             solves++;

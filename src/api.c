@@ -138,6 +138,7 @@ int daqp_sensitivity(DAQPWorkspace *work, const c_float *df, const c_float *dbu,
     if(!(work->state & DAQP_STATE_SOLVED) || work->sing_ind != DAQP_EMPTY_IND) return 0;
     if(work->bnb != NULL || work->avi != NULL || DAQP_IS_HIERARCHICAL(work)) return 0;
     if((work->state & DAQP_STATE_RINV_NORMALIZED) && work->scaling == NULL) return 0; // (generated workspace)
+    for(i = 0; i < work->n_active; i++) if(work->WS[i] >= work->m) return 0; // (shared slacks, w > 0)
     if(work->n_prox == 0){
         daqp_sensitivity_ws(work,df,dbu,dbl,dx,dlam);
         return 1;
@@ -388,8 +389,11 @@ void free_daqp_ldp(DAQPWorkspace *work){
     free(work->slack_group); // Single block for the groups and their scratch
     work->slack_group = NULL;
     work->slack_z = NULL;
+    work->slack_w = NULL;
     work->slack_mark = NULL;
+    work->slack_cnt = NULL;
     work->n_slack_groups = 0;
+    work->slack_rows = 0;
 
     work->sense = NULL;
 }
@@ -442,6 +446,7 @@ void allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns){
     work->w_us= NULL;
 
     init_daqp_workspace(work, n);
+    work->ws_max = nt+1;
 }
 
 // Initialize a workspace whose arrays are already set (the iterate x is u)
@@ -466,8 +471,12 @@ void init_daqp_workspace(DAQPWorkspace *work, int n){
     work->Mop = NULL;
     work->slack_group = NULL;
     work->slack_z = NULL;
+    work->slack_w = NULL;
     work->slack_mark = NULL;
+    work->slack_cnt = NULL;
     work->n_slack_groups = 0;
+    work->slack_rows = 0;
+    work->ws_max = 0;
 
     reset_daqp_workspace(work);
 }
@@ -546,19 +555,109 @@ int daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_flo
     return 1;
 }
 
+// Room for the rows t_k >= omega_k after the m constraints (in the LDP that is
+// installed: rows counts the sides that already have one)
+static int daqp_slack_reserve_rows(DAQPWorkspace *work, int *rows){
+    int k;
+    const int m = work->m, nr = 2*work->n_slack_groups;
+    if(*rows >= nr) return 1;
+    if(work->scaling == NULL) return 0; // (the arrays are not owned)
+    int *sense = realloc(work->sense, (m+nr)*sizeof(int));
+    if(sense == NULL) return 0;
+    work->sense = sense;
+    c_float *du = realloc(work->dupper, (m+nr)*sizeof(c_float));
+    if(du == NULL) return 0;
+    work->dupper = du;
+    c_float *dl = realloc(work->dlower, (m+nr)*sizeof(c_float));
+    if(dl == NULL) return 0;
+    work->dlower = dl;
+    c_float *sc = realloc(work->scaling, (m+nr)*sizeof(c_float));
+    if(sc == NULL) return 0;
+    work->scaling = sc;
+    for(k = *rows; k < nr; k++){ // -t_k <= -omega_k (the shift is applied as for the members)
+        work->sense[m+k] = DAQP_SOFT;
+        work->dupper[m+k] = 0;
+        work->dlower[m+k] = -DAQP_INF;
+        work->scaling[m+k] = 1;
+    }
+    *rows = nr;
+    return 1;
+}
+
+// Room in the working set for the rows t_k >= omega_k
+static int daqp_slack_reserve_ws(DAQPWorkspace *work){
+    int i, ns = 0;
+    for(i = 0; i < work->m; i++) if(work->sense[i] & DAQP_SOFT) ns++;
+    const int need = work->n + ns + 2*work->n_slack_groups + 1;
+    if(need <= work->ws_max) return 1;
+    if(work->ws_max == 0) return 0; // (not owned)
+    c_float **f[] = {&work->lam, &work->lam_star, &work->D, &work->xldl, &work->zldl};
+    for(i = 0; i < 5; i++){
+        c_float *p = realloc(*f[i], need*sizeof(c_float));
+        if(p == NULL) return 0;
+        *f[i] = p;
+    }
+    int *ws = realloc(work->WS, need*sizeof(int));
+    if(ws == NULL) return 0;
+    work->WS = ws;
+    c_float *L = realloc(work->L, ((size_t)need*(need+1)/2)*sizeof(c_float));
+    if(L == NULL) return 0;
+    work->L = L;
+    work->ws_max = need;
+    return 1;
+}
+
+// Whether the shared slacks are supported for the problem in the workspace,
+// and the linear weights omega_k of the group sides (equal for all members of
+// a side). Not for AVIs, hierarchical or multistage problems, and with linear
+// weights not for branch and bound or proximal-point iterations.
+int daqp_check_slack_groups(DAQPWorkspace *work){
+    int i, side, has_w = 0;
+    if(work->slack_group == NULL) return 1;
+    if(work->avi != NULL || DAQP_IS_HIERARCHICAL(work) || work->Mop != NULL) return 0;
+    for(i = 0; i < 2*work->n_slack_groups; i++) work->slack_w[i] = -1;
+    for(i = 0; i < work->m; i++){
+        const int g = (work->sense[i] & DAQP_SOFT) ? work->slack_group[i] : -1;
+        if(g < 0) continue;
+        for(side = 0; side < 2; side++){
+            c_float w = 0, rho = 0, omega;
+#ifdef DAQP_SOFT_WEIGHTS
+            if(work->w_ls != NULL){
+                w = side ? work->w_ls[i] : work->w_us[i];
+                rho = side ? work->rho_ls[i] : work->rho_us[i];
+            }
+#endif
+            if(w == 0) w = work->settings->w_soft;
+            if(rho == 0) rho = work->settings->rho_soft;
+            omega = w*sqrt(rho); // (in the normalized formulation too)
+            c_float *wk = work->slack_w + 2*g + side;
+            if(*wk < 0) *wk = omega;
+            else if(fabs(*wk-omega) > 1e-12*(*wk+omega)) return 0; // Unequal linear weights
+            if(omega > 0) has_w = 1;
+        }
+    }
+    for(i = 0; i < 2*work->n_slack_groups; i++) if(work->slack_w[i] < 0) work->slack_w[i] = 0;
+    if(!has_w) return 1;
+    if(work->bnb != NULL || work->n_prox > 0) return 0;
+    int *rows = (work->eq != NULL && work->eq->installed) ? &work->eq->rows_r : &work->slack_rows;
+    return daqp_slack_reserve_rows(work,rows) && daqp_slack_reserve_ws(work);
+}
+
 /*
  * Shared slacks (one entry per constraint of the original problem): the soft
  * constraints with the same group id g >= 0 share their slacks, as in the
  * idxs_rev of acados/HPIPM. A single slack s_u relaxes the upper sides of all
  * of them and s_l the lower sides,
  *     l_i - s_l <= a_i'x <= u_i + s_u,
- * with the penalty s_u^2/(2 rho) + s_l^2/(2 rho) (rho: the reciprocal weight
- * from daqp_set_soft_weights; a zero weight selects settings->rho_soft, here
- * in the original units). Members with different weights rho_i are relaxed
- * by sqrt(rho_i/rho)*s instead. Only the quadratic penalty (w = 0) is
- * supported, and not for AVIs, hierarchical or multistage problems (the solve
- * then returns DAQP_EXIT_UNSUPPORTED). An id of -1 (or groups = NULL, which
- * removes all groups) gives the constraint a slack of its own.
+ * with the penalty w*s + s^2/(2 rho) for each (w, rho: the weights from
+ * daqp_set_soft_weights; zero selects settings->w_soft and settings->rho_soft,
+ * here in the original units). Members with different weights rho_i are
+ * relaxed by sqrt(rho_i/rho)*s, and w*sqrt(rho) has to be equal for all
+ * members of a side. Not supported for AVIs, hierarchical or multistage
+ * problems, and with w > 0 not for branch and bound or problems that need
+ * proximal-point iterations (the solve then returns DAQP_EXIT_UNSUPPORTED).
+ * An id of -1 (or groups = NULL, which removes all groups) gives the
+ * constraint a slack of its own.
  * Returns 1 if successful, 0 otherwise (a negative id below -1, or no memory).
  */
 int daqp_set_slack_groups(DAQPWorkspace *work, const int *groups){
@@ -572,23 +671,30 @@ int daqp_set_slack_groups(DAQPWorkspace *work, const int *groups){
         }
     free(work->slack_group);
     work->slack_group = NULL;
-    work->slack_z = NULL;
-    work->slack_mark = NULL;
     work->n_slack_groups = 0;
     if(ng > 0){
-        // One block: the groups, the marks (2*ng), then the slacks (2*ng, aligned)
-        const size_t ni = (size_t)m + 2*(size_t)ng;
+        // One block: the groups, the marks and counts (2*ng each), then t and omega (2*ng each, aligned)
+        const size_t ni = (size_t)m + 4*(size_t)ng;
         const size_t off = (ni*sizeof(int) + sizeof(c_float)-1)/sizeof(c_float);
-        c_float *block = malloc((off + 2*(size_t)ng)*sizeof(c_float));
+        c_float *block = malloc((off + 4*(size_t)ng)*sizeof(c_float));
         if(block == NULL) return 0;
         work->slack_group = (int*)block;
         work->slack_mark = work->slack_group + m;
+        work->slack_cnt = work->slack_mark + 2*ng;
         work->slack_z = block + off;
+        work->slack_w = work->slack_z + 2*ng;
         for(i = 0; i < m; i++) work->slack_group[i] = groups[i];
-        for(i = 0; i < 2*ng; i++){ work->slack_mark[i] = 0; work->slack_z[i] = 0; }
+        for(i = 0; i < 2*ng; i++){
+            work->slack_mark[i] = 0; work->slack_cnt[i] = 0;
+            work->slack_z[i] = 0; work->slack_w[i] = 0;
+        }
         work->n_slack_groups = ng;
     }
-    daqp_refresh_soft_weights(work); // The factorization of active soft constraints changes
+    // (rows of a previous, larger number of groups are kept in the arrays)
+    if(work->slack_rows > 2*ng) work->slack_rows = 2*ng;
+    // The factorization of active soft constraints changes (and the rows
+    // t_k >= omega_k leave the working set, see daqp_activate_constraints)
+    daqp_refresh_soft_weights(work);
     return 1;
 }
 
@@ -718,6 +824,7 @@ void daqp_extract_result(DAQPResult* res, DAQPWorkspace* work){
             for(i=0;i<work->n_active;i++){
                 const int id = work->WS[i];
                 const c_float lam = work->lam_star[i];
+                if(id >= work->m) continue; // A row t_k >= omega_k of a shared slack
                 // Report a multiplier of the wrong sign (within dual_tol) as zero
                 if(!DAQP_IS_IMMUTABLE(id) && !DAQP_IS_SOFT(id) &&
                         (DAQP_IS_LOWER(id) ? lam > 0 : lam < 0))
