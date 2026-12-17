@@ -10,6 +10,7 @@
 
 
 void render_daqp_workspace(DAQPWorkspace* work, const char *fname, const char *dir, const char *prefix){
+    if(work->slack_group != NULL){ fprintf(stderr, "DAQP codegen: shared slacks are not supported\n"); return; }
     // The generated code forms the LDP for new bounds, for which a presolved problem
     // (tightened with the current bounds) need not hold, so the problem itself is generated
     const int presolve = work->settings->presolve;
