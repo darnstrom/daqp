@@ -1341,6 +1341,39 @@ static int test_nonconvex_setup(void){
     return ok;
 }
 
+// Smoothed sensitivities of two decoupled inputs min 0.5*u^2 + r*u, |u| <= 1: an inactive bound is not felt, even if it
+// is close, and an active one has the weight lam^2/tau
+static int test_smooth_weights(void){
+    Gen g; int ok = 1;
+    generate(&g, 1, 1, 2, 0, 0);
+    DAQPMultistage *o = &g.prob;
+    for(int i = 0; i < 4; i++) o->R[0][i] = i%3 == 0;
+    for(int i = 0; i < 2; i++){ o->S[0][i] = o->B[0][i] = 0; o->lb[0][g.ubase[0]+i] = -1; o->ub[0][g.ubase[0]+i] = 1; }
+    for(int t = 0; t <= 1; t++) for(int i = 0; i < o->ng[t]; i++){ o->lg[t][i] = -1e3; o->ug[t][i] = 1e3; }
+    for(int i = 0; i < o->nb[1]; i++){ o->lb[1][i] = -1e3; o->ub[1][i] = 1e3; }
+    o->r[0][0] = -0.99; o->r[0][1] = -1.1; // (slack 0.01, and multiplier 0.1)
+    o->sensitivities = 1;
+    DAQPWorkspace w; w.settings = NULL;
+    ext_mem = 0;
+    double z[4], dz[4] = {0}, r0[2] = {1, 1}, *r[2] = {r0, NULL}, *lam = malloc((g.m+1)*sizeof(double));
+    DAQPResult res; res.x = z; res.lam = lam;
+    DAQPMultistage sd; memset(&sd, 0, sizeof(sd));
+    sd.r = r;
+    if(setup_daqp_multistage(o, &w) < 0){ ok = 0; printf("smoothed weights: setup\n"); }
+    else{
+        daqp_multistage_solve(&res, &w);
+        if(res.exitflag <= 0 || !daqp_multistage_sensitivity(&w, 1e-2, &sd, dz, NULL, NULL)
+                || fabs(dz[1]+1) > 1e-9 || fabs(dz[2]+0.5) > 1e-9){ // (z = [x_0, u_0, x_1])
+            ok = 0; printf("smoothed weights: exitflag %d, du = %g, %g (expected -1, -0.5)\n", res.exitflag, dz[1], dz[2]);
+        }
+        free_daqp_multistage(&w);
+    }
+    ext_release();
+    daqp_multistage_pack_free(&g.prob);
+    free(lam);
+    return ok;
+}
+
 // Sensitivities with stages without inputs (time-varying, with and without soft constraints)
 static int test_zero_inputs(void){
     int ok = 1;
@@ -1726,6 +1759,7 @@ int main(int argc, char** argv){
     const int bnbobj_ok = test_bnb_objective();
     const int zero_ok = test_zero_inputs();
     const int ncv_ok = test_nonconvex_setup();
+    const int weights_ok = test_smooth_weights();
     const int refine_ok = test_refine_accuracy();
     printf("%d/%d passed (%d with optimal solutions compared, %d refined)\n", ntests-fails, ntests, compared, refined);
     if(infeas > 0)
@@ -1742,5 +1776,5 @@ int main(int argc, char** argv){
     if(sens_unavailable > (sens_compared + sens_skipped)/50){ printf("too many unavailable sensitivities\n"); fails++; }
     printf("Sensitivities at a given point: %d compared\n", point_compared);
     printf("Smoothed sensitivities: %d compared with the exact ones, %d degenerate, %d unavailable (weighted factorization)\n", smooth_compared, smooth_degenerate, smooth_unavailable);
-    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !bnbobj_ok || !zero_ok || !ncv_ok || !refine_ok || refined < ntests/4;
+    return fails > 0 || dual_mismatch > 0 || (ngain >= 20 && ngain_det == 0) || !chat_ok || !soft_ok || !shift_ok || !bnb_ok || !bnbobj_ok || !zero_ok || !ncv_ok || !weights_ok || !refine_ok || refined < ntests/4;
 }

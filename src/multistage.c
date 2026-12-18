@@ -2476,10 +2476,11 @@ int daqp_multistage_duals(DAQPWorkspace *work, c_float *lam, c_float *pi){
 #define DAQP_MULTISTAGE_SENS_RHO 1e7
 #define DAQP_MULTISTAGE_SENS_FIX 1e14 // Weight that fixes hard input bounds, relative to their diagonal
 
-// CHKS-smoothed weight of l, s >= 0, l s = 0: lt^2/tau with lt = ((l-s) + sqrt((l-s)^2 + 4 tau))/2
-static c_float multistage_chks(const c_float l, const c_float s, const c_float tau){
-    const c_float d = l - s, r = sqrt(d*d + 4*tau), lt = d >= 0 ? 0.5*(d + r) : 2*tau/(r - d); // (no cancellation)
-    return lt*lt/tau;
+// Smoothed weight of l, s >= 0, l s = 0: l^2/tau if active (l > s), otherwise 0. Continuous where the active set changes
+// (l -> 0). Constraints that are not active get no weight, also near their bound: otherwise, when one becomes active
+// as another becomes inactive, both are in part imposed, and the derivative may overshoot
+static c_float multistage_smooth_weight(const c_float l, const c_float s, const c_float tau){
+    return l > s ? l*l/tau : 0;
 }
 
 // 1/rho and w of the penalty w s + s^2/(2 rho) of side sgn (1: upper, -1: lower) of soft constraint id (unscaled)
@@ -2501,11 +2502,11 @@ static c_float multistage_smooth_side(DAQPWorkspace *work, const int id, const c
         const int sgn, const c_float lam, const c_float tau){
     const c_float l = sgn*lam > 0 ? sgn*lam : 0, viol = sgn*(v - b);
     c_float a, w;
-    if(!(work->sense[id] & DAQP_SOFT)) return multistage_chks(l, viol < 0 ? -viol : 0, tau);
+    if(!(work->sense[id] & DAQP_SOFT)) return multistage_smooth_weight(l, viol < 0 ? -viol : 0, tau);
     multistage_soft(work, id, sgn, &a, &w);
     const c_float s = viol > 0 ? viol : 0, mu = w + s*a - l; // (slack, and the multiplier of s >= 0)
-    const c_float w1 = multistage_chks(l, s - viol, tau), w2 = multistage_chks(mu > 0 ? mu : 0, s, tau);
-    return w1*(a + w2)/(a + w1 + w2);
+    const c_float w1 = multistage_smooth_weight(l, s - viol, tau), w2 = multistage_smooth_weight(mu > 0 ? mu : 0, s, tau);
+    return w1 > 0 ? w1*(a + w2)/(a + w1 + w2) : 0;
 }
 
 // The sensitivity stage of stage S
