@@ -13,7 +13,7 @@
 #define DAQP_PROX_EPS_MIN 1e-9
 
 static int prox_project_step(DAQPWorkspace* work, c_float eps);
-static int prox_step(DAQPWorkspace* work, c_float* s_prev, c_float eps, int projected);
+static int prox_step(DAQPWorkspace* work, c_float* s_prev, c_float eps, int projected, int center_was_relaxed);
 static void prox_rescale(DAQPWorkspace* work, c_float eps, c_float eps_new, int weigh);
 static int prox_is_infeasible(const DAQPWorkspace* work);
 
@@ -246,6 +246,7 @@ int daqp_prox(DAQPWorkspace *work){
         // step (relax the step for an AVI). Convergence is confirmed afterwards.
         // After many outer steps, also accelerate small working-set changes,
         // projecting the step onto the new face first.
+        const int center_was_relaxed = center_relaxed;
         center_relaxed = 0;
         int projected = 0;
         if(work->iterations != 1){ // The working set has changed
@@ -263,7 +264,7 @@ int daqp_prox(DAQPWorkspace *work){
                 center_relaxed = 1;
             }
             else{
-                const int step_flag = prox_step(work,&s_prev,eps,projected);
+                const int step_flag = prox_step(work,&s_prev,eps,projected,center_was_relaxed);
                 if(step_flag == DAQP_EXIT_UNBOUNDED){
                     exitflag = DAQP_EXIT_UNBOUNDED;
                     break;
@@ -413,7 +414,7 @@ static int prox_blocking_constraint(DAQPWorkspace* work, c_float* s, int* lower)
  * Returns 1 if x was moved, 0 otherwise, and DAQP_EXIT_UNBOUNDED for an
  * unblocked descent direction without curvature.
  * --------------------------------------------------------------------------*/
-static int prox_step(DAQPWorkspace* work, c_float* s_prev, c_float eps, int projected){
+static int prox_step(DAQPWorkspace* work, c_float* s_prev, c_float eps, int projected, int center_was_relaxed){
     int i, k, ind, lower = 0, moved = 0, blocked = 0, skipped = 0, first = 1, n_projections = 0;
     c_float s;
     while((s = prox_curvature_step(work)) >= 0){
@@ -445,8 +446,10 @@ static int prox_step(DAQPWorkspace* work, c_float* s_prev, c_float eps, int proj
                 for(k = 0; k < work->n; k++) work->x[k] += s*d[k];
                 moved = 1;
             }
-            // Dependent blocking constraints only block d through roundoff
-            else if(!blocked)
+            // Dependent constraints can block a step through roundoff.
+            // A relaxed center can also be slightly off the active face.
+            // Confirm an unbounded step from an unrelaxed center.
+            else if(!blocked && !center_was_relaxed)
                 return DAQP_EXIT_UNBOUNDED;
             break;
         }
