@@ -376,7 +376,7 @@ int daqp_add_infeasible(DAQPWorkspace *work){
         daqp_add_soft(work,add_ind,-min_val);
     else
         daqp_add_constraint(work,add_ind,isupper ? -min_val : min_val);
-    if(work->Mop != NULL && work->bnb == NULL && !(work->state & DAQP_STATE_NOISE_FLOOR))
+    if(work->Mop != NULL && work->Mop->add_more && work->bnb == NULL && !(work->state & DAQP_STATE_NOISE_FLOOR))
         daqp_add_more_infeasible(work,min_val);
     return 1;
 }

@@ -1981,6 +1981,7 @@ static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem
     ow->op.product = multistage_product;
     ow->op.prox_center = multistage_prox_center;
     ow->op.prox_primal = multistage_prox_primal;
+    ow->op.add_more = 1;
     work->Mop = &ow->op;
     // Binary constraints: branch and bound (sized for nvmax; in the given memory if it has room, else allocated)
     for(i = 0, k = 0; i < ow->m; i++) k += (work->sense[i] & DAQP_BINARY) != 0;
