@@ -190,4 +190,5 @@ struct Workspace
     state::Cint
 
     Mop::Ptr{Cvoid} # Implicit M (see multistage.c)
+    shared::Ptr{Cvoid} # Shared slacks (see shared_slack.c)
 end

@@ -49,7 +49,7 @@ For dense row-major data, `daqp_multistage_pack` forms the BLASFEO matrices from
 ### Constraint order and `sense`
 Constraints are numbered stage by stage, and within a stage as [bounds; general; coupling]. The total is `daqp_multistage_m(&prob)`. `sense` uses this order:
 
-* `DAQP_SOFT`: [soft constraint]({{ '/start/advanced/soft' | relative_url }}) (weights via `daqp_set_soft_weights`).
+* `DAQP_SOFT`: [soft constraint]({{ '/start/advanced/soft' | relative_url }}) (weights via `daqp_set_soft_weights`). Constraints can share a slack (`idxs_rev` in acados/HPIPM) with `daqp_set_slack_groups` (built with the CMake option `DAQP_SHARED_SLACK`), called after the setup; the linear weights are then given per slack, and require a general constraint with a zero row for $$s \geq 0$$ (see `src/shared_slack.c`). Sensitivities are not available with shared slacks.
 * `DAQP_BINARY`: binary constraint (see [Mixed-integer problems](#mixed-integer-problems)).
 
 ### Initial state and equalities

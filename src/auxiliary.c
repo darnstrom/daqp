@@ -89,6 +89,7 @@ c_float daqp_noise_floor(DAQPWorkspace *work){
 c_float daqp_soft_slack(DAQPWorkspace *work, const int i){
     const int id = work->WS[i];
     if(DAQP_IS_SLACK_FIXED(id)) return 0;
+    if(DAQP_HAS_GROUPS(work) && daqp_slack_side(work,id) >= 0) return daqp_shared_slack(work,id);
     if(DAQP_IS_LINEAR(id))
         return daqp_row_dot(work,id,work->u) - (DAQP_IS_LOWER(id) ? work->dlower[id] : work->dupper[id]);
     return daqp_soft_residual(work,id,work->lam_star[i]);
@@ -195,6 +196,7 @@ void daqp_compute_primal_and_fval(DAQPWorkspace *work){
     }
     for(j=0;j<work->n;j++)
         fval+=work->u[j]*work->u[j];
+    if(DAQP_HAS_GROUPS(work)) fval += daqp_shared_fval(work);
     if(work->state & DAQP_STATE_LINEAR_SLACK) fval += daqp_linear_penalty(work);
     work->fval = fval;
 }
@@ -246,6 +248,7 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     int isupper=0, add_ind=DAQP_EMPTY_IND;
     const c_float noise = daqp_noise_floor(work); // 0 unless cycling persisted
     const int fm = daqp_feasibility_mode(work); // (see daqp_box_farkas)
+    if(DAQP_HAS_GROUPS(work)) daqp_shared_bounds(work,1);
     // Simple bounds
     for(j=0, disp=0;j<work->ms;j++){
         // Never activate immutable or already active constraints
@@ -305,6 +308,7 @@ int daqp_add_infeasible(DAQPWorkspace *work){
             }
         }
     }
+    if(DAQP_HAS_GROUPS(work)) daqp_shared_bounds(work,0);
     // Linear penalties with a negative slack are released from w (for a zero w, the constraint is dropped)
     int rel = DAQP_EMPTY_IND;
     if(work->state & DAQP_STATE_LINEAR_SLACK) for(j = 0; j < work->n_active; j++){
@@ -347,6 +351,10 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     // Set lam = lam_star
     c_float *swp_ptr;
     swp_ptr=work->lam; work->lam = work->lam_star; work->lam_star=swp_ptr;
+    if(DAQP_HAS_GROUPS(work)){
+        min_val = -daqp_shared_first(work,add_ind,-min_val);
+        if(work->sing_ind != DAQP_EMPTY_IND) return 1;
+    }
     if(DAQP_IS_LINEAR(add_ind)) // (a jump to w might decrease the dual objective)
         daqp_add_constraint(work,add_ind,0);
     else if(DAQP_IS_SOFT(add_ind) && work->bnb == NULL && daqp_soft_w(work,add_ind) > 0)
@@ -380,6 +388,7 @@ static c_float daqp_soft_curvature(DAQPWorkspace *work){
             ps += p2;
         }
     }
+    if(DAQP_HAS_GROUPS(work) && ps > DAQP_SOFT_CURV_TOL*pp) return daqp_shared_curvature(work);
     return ps > DAQP_SOFT_CURV_TOL*pp ? c : 0;
 }
 
@@ -557,6 +566,7 @@ void daqp_compute_CSP(DAQPWorkspace *work){
             sum -= daqp_soft_residual(work,id,0);
         work->xldl[i] = sum;
     }
+    if(DAQP_HAS_GROUPS(work)) daqp_shared_rhs(work);
     daqp_solve_L(work->L, work->xldl, work->reuse_ind, work->n_active);
     // Scale with D  (zi = xi/di)
     for(i=work->reuse_ind; i<work->n_active; i++)
@@ -939,6 +949,7 @@ void daqp_refine_active(DAQPWorkspace *work){
     }
     for(j=0; j<work->n; j++)
         fval += work->u[j] * work->u[j];
+    if(DAQP_HAS_GROUPS(work)) fval += daqp_shared_fval(work);
     if(work->state & DAQP_STATE_LINEAR_SLACK) fval += daqp_linear_penalty(work);
     work->fval = fval;
 }
@@ -949,6 +960,7 @@ int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du, const c
     const int na = work->n_active;
     if(na == 0 || work->sing_ind != DAQP_EMPTY_IND || work->bnb != NULL || work->n_prox > 0) return DAQP_EXIT_UNSUPPORTED;
     work->reuse_ind = 0; // xldl, zldl: scratch
+    if(DAQP_HAS_GROUPS(work)) daqp_shared_fval(work); // (the slacks: lam_star changes at each step)
     for(i = 0; i < na; i++){
         const int id = work->WS[i];
         work->xldl[i] = r[id]*(work->scaling != NULL ? work->scaling[id] : 1);

@@ -106,6 +106,7 @@ void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float r
 
         work->L[new_L_start+i] = sum;
     }
+    if(DAQP_HAS_GROUPS(work)) daqp_shared_coupling(work,add_ind,work->L+new_L_start);
     //Forward substitution: l <-- L\(Mk*m)
     daqp_solve_L(work->L, work->L+new_L_start, 0, work->n_active);
 

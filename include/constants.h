@@ -12,6 +12,14 @@ extern "C" {
 #define DAQP_SOFT_WEIGHTS
 #endif
 
+// Whether there are shared slacks (daqp_set_slack_groups). Constant without DAQP_SHARED_SLACK: all of their code in the
+// solver is behind this, and is then removed by the compiler
+#ifdef DAQP_SHARED_SLACK
+#define DAQP_HAS_GROUPS(work) ((work)->shared != NULL)
+#else
+#define DAQP_HAS_GROUPS(work) 0
+#endif
+
 #define DAQP_EMPTY_IND -1
 #define DAQP_UNCONSTRAINED_OPTIMAL -2
 #define DAQP_INF ((c_float)1e30)

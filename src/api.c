@@ -14,13 +14,17 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
     // A failed update is redone, and a policy that no longer eliminates takes
     // effect, before the solve
     if(((work->state & DAQP_STATE_UPDATE_FAILED) ||
-                (DAQP_IS_REDUCED(work) && work->settings->eq_reduction == DAQP_EQ_REDUCTION_OFF)) &&
+                (DAQP_IS_REDUCED(work) && (work->settings->eq_reduction == DAQP_EQ_REDUCTION_OFF || DAQP_HAS_GROUPS(work)))) &&
             (res->exitflag = daqp_update_ldp(0,work,work->qp)) < 0)
         return;
     // Solve the reduced problem if the equalities are eliminated (unless the
     // latest update found its right-hand side to be infeasible)
     if(DAQP_IS_REDUCED(work) && work->eq->error < 0){
         res->exitflag = work->eq->error;
+        return;
+    }
+    if(DAQP_HAS_GROUPS(work) && !daqp_check_slack_groups(work,NULL)){
+        res->exitflag = DAQP_EXIT_UNSUPPORTED;
         return;
     }
     reduced = daqp_eq_install(work);
@@ -380,6 +384,8 @@ void free_daqp_ldp(DAQPWorkspace *work){
     work->rho_us = NULL;
     work->w_ls = NULL;
     work->w_us = NULL;
+    free(work->shared);
+    work->shared = NULL;
 
     work->sense = NULL;
 }
@@ -454,6 +460,7 @@ void init_daqp_workspace(DAQPWorkspace *work, int n){
     work->eq = NULL;
     work->timer = NULL;
     work->Mop = NULL;
+    work->shared = NULL;
 
     reset_daqp_workspace(work);
 }

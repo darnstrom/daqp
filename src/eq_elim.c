@@ -447,7 +447,7 @@ static int eq_is_worthwhile(const DAQPWorkspace* work, const DAQPProblem* qp, co
 int daqp_eq_wanted(const DAQPWorkspace* work, const DAQPProblem* qp, const int mask){
     int n_eq;
     const int policy = work->settings->eq_reduction;
-    if(policy == DAQP_EQ_REDUCTION_OFF) return 0;
+    if(policy == DAQP_EQ_REDUCTION_OFF || DAQP_HAS_GROUPS(work)) return 0;
     if(policy != DAQP_EQ_REDUCTION_ON && !(mask&DAQP_UPDATE_eliminate)) return 0;
     if(qp->A == NULL || qp->m <= qp->ms || work->sense == NULL) return 0;
     // A hierarchy refers to the constraints by their index

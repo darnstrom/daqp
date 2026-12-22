@@ -24,6 +24,21 @@ static inline c_float daqp_soft_rho(DAQPWorkspace *work, const int id){
     return work->settings->rho_soft < DAQP_INF ? work->settings->rho_soft : DAQP_INF;
 }
 
+// Shared slacks (shared_slack.c): the side 2*g+lower of a group that the active side of constraint id is in (-1: none)
+static inline int daqp_slack_side(const DAQPWorkspace *work, const int id){
+    if(!DAQP_HAS_GROUPS(work) || !DAQP_IS_SOFT(id) || work->shared->group[id] < 0) return -1;
+    return 2*work->shared->group[id] + (DAQP_IS_LOWER(id) != 0);
+}
+int daqp_check_slack_groups(DAQPWorkspace *work, const char *zrow);
+c_float daqp_slack_coef(const DAQPWorkspace *work, const int id);
+void daqp_shared_coupling(const DAQPWorkspace *work, const int id, c_float *l);
+void daqp_shared_rhs(DAQPWorkspace *work);
+c_float daqp_shared_fval(DAQPWorkspace *work);
+c_float daqp_shared_slack(const DAQPWorkspace *work, const int id);
+void daqp_shared_bounds(DAQPWorkspace *work, const int relax);
+c_float daqp_shared_first(DAQPWorkspace *work, const int id, const c_float lam);
+c_float daqp_shared_curvature(DAQPWorkspace *work);
+
 // Linear weight of the active side of constraint id, i.e. what the multiplier
 // has to exceed for the slack to become nonzero (zero selects settings->w_soft)
 static inline c_float daqp_soft_w(DAQPWorkspace *work, const int id){

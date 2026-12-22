@@ -17,6 +17,7 @@ typedef struct{
     double *rl, *ru, *wl, *wu; // Weights of the soft constraints (NULL: none)
     int *soft; // The soft constraints (if rl)
     int nbin, bin[8]; // The binary constraints
+    int *group; // Shared slacks of the soft constraints (NULL: none)
 }Gen;
 
 static double* rmat(int r, int c, double s){
@@ -42,6 +43,7 @@ static double* rmat(int r, int c, double s){
 #define F_GSPLIT 4096 // General constraints on inputs only, on states only, mixed, and zero (blocks of DCt)
 #define F_SHARED 16384 // Consecutive stages with the same matrices (pointers: shared BLASFEO matrices), and a change of
                        // that sharing (the matrices are allocated again)
+#define F_GROUP 32768 // (with F_SOFT) Shared slacks, of constraints in one and in several stages, with zero rows for s >= 0
 #define F_EQ_GAIN 8192 // A mixed equality with a large state coupling at every stage (loose bounds): an inaccurate
                        // elimination that daqp_multistage_duals detects, recovered by keeping the equalities in the working set
 
@@ -208,6 +210,8 @@ static void generate(Gen* g, int N, int nxb, int nub, int tv, int feat){
         }
         // General constraints (mixed, x-only at N)
         o->ng[t] = (t == 0 && nu == 0) ? 0 : ((feat & F_GSPLIT) ? 2 + (t % 4) : 1 + (t % 2));
+        const int nzr = (feat & F_GROUP) ? 2 : 0; // (zero rows, last)
+        o->ng[t] += nzr;
         o->C[t] = rmat(o->ng[t],nx,1.0);
         o->D[t] = t < N ? rmat(o->ng[t],nu,1.0) : NULL;
         if(feat & F_GSPLIT){ // Rows by t%4: [u x], [u x u], [x 0 mixed x] (u at t=0), [u x u x u] (more blocks than kept)
@@ -223,6 +227,12 @@ static void generate(Gen* g, int N, int nxb, int nub, int tv, int feat){
         for(int i = 0; i < o->ng[t]; i++){
             o->ug[t][i] = 1.0 + fabs(randu());
             o->lg[t][i] = -1.0 - fabs(randu());
+        }
+        for(int i = o->ng[t]-nzr; i < o->ng[t]; i++){ // 0 <= s of the upper, and of the lower sides
+            memset(o->C[t]+i*nx, 0, nx*sizeof(double));
+            if(t < N) memset(o->D[t]+i*nu, 0, nu*sizeof(double));
+            o->ug[t][i] = i == o->ng[t]-2 ? 0 : DAQP_INF;
+            o->lg[t][i] = i == o->ng[t]-2 ? -DAQP_INF : 0;
         }
         if((feat & F_EQ) && t == N/2 && o->ng[t] > 0){
             o->lg[t][0] = o->ug[t][0] = 0.1; // mixed
@@ -270,6 +280,7 @@ static void generate(Gen* g, int N, int nxb, int nub, int tv, int feat){
     g->m = daqp_multistage_m(o);
     g->nv = o->nx[0];
     g->rl = g->ru = g->wl = g->wu = NULL;
+    g->group = NULL;
     if(feat & F_SOFT){
         o->sense = calloc(g->m+1,sizeof(int));
         g->rl = malloc((g->m+1)*sizeof(double)); g->ru = malloc((g->m+1)*sizeof(double));
@@ -286,6 +297,26 @@ static void generate(Gen* g, int N, int nxb, int nub, int tv, int feat){
             // Tightened (so that some are violated)
             if(*lo > -DAQP_INF) *lo *= 0.2;
             if(*hi < DAQP_INF) *hi *= 0.2;
+        }
+        // A shared slack for the constraints of each stage, or of two stages (and a few with a slack each). The weights
+        // of constraint i are rho*c^2 and w/c: it is relaxed by c*s
+        if(feat & F_GROUP){
+            g->group = malloc((g->m+1)*sizeof(int));
+            int k = 0;
+            double rw[4];
+            const int stiff = rand()%2; // (nearly exact penalties)
+            for(int t = 0; t <= N; t++){
+                const int nr = o->nb[t] + o->ng[t] + (t < N ? o->nc[t] : 0), z = o->nb[t] + o->ng[t] - 2;
+                if(t%3 != 2) for(int i = 0; i < 4; i++) rw[i] = i < 2 ? 0.2 + fabs(randu()) : rand()%2 ? (stiff ? 100 : 0.5)*fabs(randu()) : 0;
+                for(int i = 0; i < nr; i++, k++){
+                    const int zero = i == z || i == z+1;
+                    if(zero){ o->sense[k] = DAQP_SOFT; g->soft[k] = 1; }
+                    g->group[k] = zero || rand()%8 ? t - (t%3 == 2) : -1;
+                    if(g->group[k] < 0) continue;
+                    const double c = rand()%2 ? 1 : 0.5 + fabs(randu());
+                    g->rl[k] = rw[0]*c*c; g->ru[k] = rw[1]*c*c; g->wl[k] = rw[2]/c; g->wu[k] = rw[3]/c;
+                }
+            }
         }
     }
     // Binary constraints: the first input bound of some stages (not those that
@@ -422,6 +453,19 @@ static double *KH = NULL, *Kf = NULL, *KA = NULL;
 static int Kn = 0, Km = 0;
 
 // Solve the condensed QP with dense DAQP; z is the resulting trajectory
+// The weights and groups of the soft constraints (the linear weights in a group are those of its slacks, w*sqrt(rho))
+static void set_weights(DAQPWorkspace* work, const Gen* g){
+    if(g->group == NULL){ daqp_set_soft_weights(work, g->rl, g->ru, g->wl, g->wu); return; }
+    double *wl = calloc(2*g->m+1, sizeof(double)), *wu = wl+g->m, *w = calloc(2*(g->prob.N+1), sizeof(double));
+    for(int i = 0; i < g->m; i++){
+        const int k = g->group[i];
+        if(k < 0){ wl[i] = g->wl[i]; wu[i] = g->wu[i]; }
+        else{ w[2*k] = g->wu[i]*sqrt(g->ru[i]); w[2*k+1] = g->wl[i]*sqrt(g->rl[i]); }
+    }
+    daqp_set_soft_weights(work, g->rl, g->ru, wl, wu);
+    daqp_set_slack_groups(work, g->group, w);
+    free(wl); free(w);
+}
 static int solve_dense(const Gen* g, double* z, double* fval, double* time){
     const DAQPMultistage* o = &g->prob;
     int nv = g->nv, nz = g->nz, m = g->m;
@@ -478,7 +522,7 @@ static int solve_dense(const Gen* g, double* z, double* fval, double* time){
         double st;
         res.exitflag = setup_daqp(&qp, &w, &st);
         if(res.exitflag >= 0){
-            daqp_set_soft_weights(&w, g->rl, g->ru, g->wl, g->wu);
+            set_weights(&w, g);
             daqp_solve(&res, &w);
             free_daqp_workspace(&w);
             free_daqp_ldp(&w);
@@ -598,10 +642,21 @@ static double objective_soft(const Gen* g, const double* z){
     double f = objective(&g->prob, z);
     constraints(&g->prob, z, c, lb, ub);
     for(int i = 0; i < g->m; i++){
-        if(!(g->prob.sense[i] & DAQP_SOFT)) continue;
+        if(!(g->prob.sense[i] & DAQP_SOFT) || (g->group != NULL && g->group[i] >= 0)) continue;
         const double v = c[i] > ub[i] ? c[i]-ub[i] : c[i] < lb[i] ? lb[i]-c[i] : 0;
         const double w = c[i] > ub[i] ? g->wu[i] : g->wl[i], rho = c[i] > ub[i] ? g->ru[i] : g->rl[i];
         f += w*v + v*v/(2*rho);
+    }
+    // Shared: in t = s/sqrt(rho), with the cost omega*t + t^2/2 and t >= violation/sqrt(rho_i), omega = w_i*sqrt(rho_i)
+    for(int j = 0; g->group != NULL && j <= 2*g->prob.N+1; j++){
+        double om = -1, t = -INFINITY;
+        for(int i = 0; i < g->m; i++){
+            if(!(g->prob.sense[i] & DAQP_SOFT) || g->group[i] != j/2) continue;
+            const double r = sqrt(j%2 ? g->rl[i] : g->ru[i]), b = j%2 ? lb[i] : ub[i];
+            om = (j%2 ? g->wl[i] : g->wu[i])*r;
+            if(fabs(b) < DAQP_INF) t = fmax(t, (j%2 ? b-c[i] : c[i]-b)/r);
+        }
+        if(om >= 0){ t = fmax(t, -om); f += om*t + 0.5*t*t; }
     }
     free(c); free(lb); free(ub);
     return f;
@@ -666,7 +721,7 @@ static int bin_multipliers_ok(const Gen* g, const double* z, const double* lam){
         const double v = up ? c[k]-ub[k] : lb[k]-c[k], l = fabs(lam[k]); // (v: violation of the side of lam)
         if(g->prob.sense[k] & DAQP_BINARY) continue;
         if(l > 1e-6 && v < -1e-6) ok = 0;
-        if((g->prob.sense[k] & DAQP_SOFT) && l > 0 && v > 1e-5){
+        if((g->prob.sense[k] & DAQP_SOFT) && !(g->group != NULL && g->group[k] >= 0) && l > 0 && v > 1e-5){
             const double lv = (up ? g->wu[k] : g->wl[k]) + v/(up ? g->ru[k] : g->rl[k]);
             if(fabs(l-lv) > 1e-4*(1+lv)) ok = 0;
         }
@@ -1482,6 +1537,9 @@ int main(int argc, char** argv){
         if(k%12 == 4 || k%12 == 8) feat |= F_PSD; // (without soft constraints and a free x_0)
         if(k%12 == 2 || k%12 == 10) feat |= F_BIN; // (also)
         if(k%24 == 2 || k%24 == 10) feat |= F_SOFT; // (with binaries)
+#ifdef DAQP_SHARED_SLACK
+        if((feat & F_SOFT) && (k/6)%2) feat |= F_GROUP;
+#endif
         if(k%6 == 1 || k%6 == 4) feat |= F_GSPLIT;
         if(k%11 == 6) feat = F_EQ_GAIN; // (alone)
         if(k%8 == 6 && k%3 != 1 && !(feat & F_EQ_GAIN)) feat |= F_SHARED; // (equal dimensions)
@@ -1500,7 +1558,7 @@ int main(int argc, char** argv){
         ext_mem = (feat & F_BIN) ? (k/12)%2 : k%2 ? 1 + (k/2)%2 : 0; // (every other test in given memory)
         ext_bnb = k%12 == 2; // (else allocated, unless it fits anyway)
         int es = setup_daqp_multistage(&g.prob, &work);
-        if(es >= 0 && g.rl != NULL) daqp_set_soft_weights(&work, g.rl, g.ru, g.wl, g.wu);
+        if(es >= 0 && g.rl != NULL) set_weights(&work, &g);
         double* lam = malloc((g.m+1)*sizeof(double));
         DAQPResult res; res.x = zo; res.lam = lam;
         const int det0 = elim_detected;
@@ -1553,7 +1611,7 @@ int main(int argc, char** argv){
         }
 
         // Sensitivities (unavailable or inaccurate with BnB, prox, coupling, F_EQ_GAIN, infeasible hard constraints)
-        if(ok && es >= 0 && eo > 0 && !(feat & (F_BIN|F_PSD|F_EQ_GAIN|F_COUPLING|F_EQ_COUPLING)) && hf)
+        if(ok && es >= 0 && eo > 0 && !(feat & (F_BIN|F_PSD|F_EQ_GAIN|F_COUPLING|F_EQ_COUPLING|F_GROUP)) && hf)
             ok = check_sensitivity(&g, &work, zo, k, (feat & F_EQ_DUP) != 0);
 
         // Refinement: unsupported after BnB and with prox, else still optimal (and warm-started below)
@@ -1657,7 +1715,7 @@ int main(int argc, char** argv){
                 for(int t = 0; t <= o->N; t++){
                     for(int i = 0; i < o->nb[t]; i++)
                         if(o->lb[t][i] != o->ub[t][i]){ o->lb[t][i] -= 1e3; o->ub[t][i] += 1e3; }
-                    for(int i = 0; i < o->ng[t]; i++)
+                    for(int i = 0; i < o->ng[t] - ((feat & F_GROUP) ? 2 : 0); i++) // (s >= 0 kept)
                         if(o->lg[t][i] != o->ug[t][i]){ o->lg[t][i] -= 1e3; o->ug[t][i] += 1e3; }
                     for(int i = 0; o->nc != NULL && t < o->N && i < o->nc[t]; i++)
                         if(o->lc[t][i] != o->uc[t][i]){ o->lc[t][i] -= 1e3; o->uc[t][i] += 1e3; }
@@ -1743,6 +1801,7 @@ int main(int argc, char** argv){
                 int ex = daqp_multistage_update(&work, 0);
                 if(ex != DAQP_EXIT_UNSUPPORTED){ ok = 0; printf("test %d: unfixed x0 gives %d\n", k, ex); }
             }
+            daqp_set_slack_groups(&work, NULL, NULL); // (with given memory, not freed with the workspace)
             free_daqp_multistage(&work);
         }
         ext_release();

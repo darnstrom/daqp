@@ -288,6 +288,16 @@ typedef struct{
     c_float* tau; // Householder scalars (n)
 }DAQPHierarchy;
 
+// Shared slacks (daqp_set_slack_groups), one per side k = 2*g+lower of a group g
+typedef struct{
+    int n; // Number of sides
+    int *group; // Group of each constraint (-1: a slack of its own)
+    int *floor; // The constraint t >= 0 of each side (-1: none)
+    c_float *w; // Linear weights
+    c_float *t, *omega; // The slacks are t-omega (omega: w if the side is in the working set, else 0)
+    c_float *dupper, *dlower; // The bounds of the constraints, while those in the workspace are relaxed
+}DAQPSharedSlacks;
+
 typedef struct{
     DAQPProblem* qp;
     // LDP data
@@ -375,6 +385,8 @@ typedef struct{
 
     // Implicit M (NULL if M is formed); last, to keep the layout above
     DAQPMOperator* Mop;
+
+    DAQPSharedSlacks* shared; // Shared slacks (NULL if there are none; only used with DAQP_SHARED_SLACK)
 }DAQPWorkspace;
 
 # ifdef __cplusplus
