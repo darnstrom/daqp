@@ -6,6 +6,10 @@
 int daqp_ldp(DAQPWorkspace *work){
     int exitflag=DAQP_EXIT_ITERLIMIT,iter,i,added;
     work->soft_slack = 0; // Only set when a solution is found
+    if(work->Mop != NULL){ // (see daqp_add_more_infeasible)
+        work->Mop->more_max = 1;
+        work->Mop->n_more = work->Mop->more_skip = work->Mop->more_gap = 0;
+    }
     int tried_repair=0, cycle_counter=0;
     int refine_adds=0; // Refinements without progress that added a constraint
     int dir_ready=0; // lam_star is the singular direction (formed by daqp_implied_last)

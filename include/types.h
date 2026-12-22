@@ -261,6 +261,7 @@ typedef struct{
 
 // Implicit M for the general constraints (e.g. multistage.c): rows of the working set
 // and products M*u are computed on demand
+#define DAQP_ADD_MORE_MAX 4 // (see daqp_add_more_infeasible)
 typedef struct{
     void* data;
     // Row id of M (only the first *len entries can be nonzero; valid while id is active)
@@ -272,6 +273,8 @@ typedef struct{
     void (*prox_center)(void* data); // LDP of the next inner problem around the center
     c_float (*prox_primal)(void* data); // Solution becomes the center; returns its change
     int add_more; // Nonzero: several violated constraints can be added per iteration (daqp_add_more_infeasible)
+    int more_ids[DAQP_ADD_MORE_MAX], n_more; // The constraints added by the last daqp_add_more_infeasible
+    int more_max, more_skip, more_gap; // Limit for the next one, iterations until it, and their number after a failure
 }DAQPMOperator;
 
 /*
