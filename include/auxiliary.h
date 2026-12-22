@@ -31,10 +31,12 @@ static inline int daqp_slack_side(const DAQPWorkspace *work, const int id){
     return 2*work->slack_group[id] + (DAQP_IS_LOWER(id) != 0);
 }
 
+#ifndef DAQP_SHARED_SLACK
+#define daqp_own_soft_w daqp_soft_w
+#endif
 // Linear weight of the active side of constraint id, i.e. what the multiplier
 // has to exceed for the slack to become nonzero (zero selects settings->w_soft)
-static inline c_float daqp_soft_w(DAQPWorkspace *work, const int id){
-    if(DAQP_HAS_GROUPS(work) && daqp_slack_side(work,id) >= 0) return 0; // (the weight is on the shared slack)
+static inline c_float daqp_own_soft_w(DAQPWorkspace *work, const int id){
 #ifdef DAQP_SOFT_WEIGHTS
     if(work->w_ls != NULL){
         const c_float w = DAQP_IS_LOWER(id) ? work->w_ls[id] : work->w_us[id];
@@ -46,6 +48,12 @@ static inline c_float daqp_soft_w(DAQPWorkspace *work, const int id){
 #endif
     return work->settings->w_soft;
 }
+#ifdef DAQP_SHARED_SLACK
+// ... zero with a shared slack (the weight is on that slack)
+static inline c_float daqp_soft_w(DAQPWorkspace *work, const int id){
+    return DAQP_HAS_GROUPS(work) && daqp_slack_side(work,id) >= 0 ? 0 : daqp_own_soft_w(work,id);
+}
+#endif
 
 // Purely linear penalty (rho >= DAQP_INF): a free slack fixes |lam| at w, and is given by u instead of lam
 #define DAQP_IS_LINEAR(id) (DAQP_IS_SOFT(id) && daqp_soft_rho(work,id) >= DAQP_INF)
