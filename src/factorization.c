@@ -137,43 +137,24 @@ void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float r
         work->sing_ind=work->n_active;
     }
 }
+// One pass over the rows below rm_ind: row i moves to i-1, without column rm_ind, updated by algorithm C1 in Gill 1974
+// (p and beta of the columns in zldl and xldl, which are obsolete from rm_ind)
 void daqp_update_LDL_remove(DAQPWorkspace *work, const int rm_ind){
-    if(work->n_active==rm_ind+1)
-        return;
-    int i, j, r, old_disp, new_disp, w_count, n_update=work->n_active-rm_ind-1;
-    c_float* w = &work->zldl[rm_ind]; // zldl will be obsolete => use to allocations
-    // Extract parts to keep/update in L & D
-    new_disp=DAQP_ARSUM(rm_ind);
-    old_disp=new_disp+(rm_ind+1);
-    w_count= 0;
-    // Remove column rm_ind (and add parts of L in its new place)
-    // I.e., copy row i into i-1
-    for(i = rm_ind+1;i<work->n_active;old_disp++,new_disp++,i++) //(disp++ skips blank element)..
-        for(j=0;j<i;j++){
-            if(j!=rm_ind)
-                work->L[new_disp++]=work->L[old_disp++];
-            else
-                w[w_count++] = work->L[old_disp++];
+    c_float *p = work->zldl, *beta = work->xldl, alpha = work->D[rm_ind];
+    int i, j;
+    for(i = rm_ind+1; i < work->n_active; i++){
+        const c_float *lo = work->L+DAQP_ARSUM(i);
+        c_float *ln = work->L+DAQP_ARSUM(i-1), w = lo[rm_ind];
+        for(j = 0; j < rm_ind; j++) ln[j] = lo[j];
+        for(j = rm_ind+1; j < i; j++){
+            const c_float l = lo[j];
+            w -= p[j]*l;
+            ln[j-1] = l + beta[j]*w;
         }
-    // Algorithm C1 in Gill 1974 for low-rank update of LDL
-    // L2 block
-    c_float p,beta,dbar,alpha=work->D[rm_ind];
-    // i - Element/row to update|j - Column which is looped over|r - Row to loop over
-    old_disp=DAQP_ARSUM(rm_ind)+rm_ind;
-    for(j = 0, i=rm_ind+1;j<n_update;j++,i++){
-        p=w[j];
-        dbar = work->D[i]+alpha*p*p;
-        work->D[i-1] = dbar;
-
-
-        beta = p*alpha/dbar;
+        const c_float dbar = work->D[i]+alpha*w*w;
+        p[i] = w;
+        beta[i] = w*alpha/dbar;
         alpha *= work->D[i]/dbar; // (D*alpha might overflow)
-
-        old_disp+=i;
-        for(r=j+1, new_disp=old_disp+j;r<n_update;r++){
-            w[r] -= p*work->L[new_disp];
-            work->L[new_disp]+=beta*w[r];
-            new_disp+=rm_ind+r+1; //Update to the id which starts the next row in L
-        }
+        work->D[i-1] = dbar;
     }
 }
