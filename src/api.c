@@ -6,6 +6,29 @@
 #include <string.h>
 #include <math.h>
 
+// Whether the shared slacks (daqp_set_slack_groups) are supported
+static int daqp_check_slack_groups(DAQPWorkspace *work){
+    int i, side;
+    if(work->slack_group == NULL) return 1;
+    if(work->avi != NULL || work->Mop != NULL || DAQP_IS_HIERARCHICAL(work)) return 0;
+#ifdef DAQP_SOFT_WEIGHTS
+    if(work->rho_ls == NULL) return 0;
+    for(i = 0; i < 2*work->n_slack_groups; i++) work->slack_t[i] = -1; // (w*sqrt(rho) of the side: scratch)
+    for(i = 0; i < work->m; i++)
+        for(side = 0; DAQP_IS_SOFT(i) && work->slack_group[i] >= 0 && side < 2; side++){
+            const c_float rho = side ? work->rho_ls[i] : work->rho_us[i], w = side ? work->w_ls[i] : work->w_us[i];
+            c_float *omega = work->slack_t + 2*work->slack_group[i]+side;
+            if(!(rho > 0 && rho < DAQP_INF)) return 0;
+            if(*omega < 0) *omega = w*sqrt(rho);
+            if(fabs(*omega - w*sqrt(rho)) > 1e-9*(*omega)) return 0;
+        }
+    return 1;
+#else
+    (void)i; (void)side;
+    return 0;
+#endif
+}
+
 // Solve problem from a given workspace and measure setup and solve time
 void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
     int reduced;
@@ -21,6 +44,10 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
     // latest update found its right-hand side to be infeasible)
     if(DAQP_IS_REDUCED(work) && work->eq->error < 0){
         res->exitflag = work->eq->error;
+        return;
+    }
+    if(!daqp_check_slack_groups(work)){
+        res->exitflag = DAQP_EXIT_UNSUPPORTED;
         return;
     }
     reduced = daqp_eq_install(work);
@@ -380,6 +407,10 @@ void free_daqp_ldp(DAQPWorkspace *work){
     work->rho_us = NULL;
     work->w_ls = NULL;
     work->w_us = NULL;
+    free(work->slack_t); // (one block, with the groups)
+    work->slack_t = NULL;
+    work->slack_group = NULL;
+    work->n_slack_groups = 0;
 
     work->sense = NULL;
 }
@@ -454,6 +485,9 @@ void init_daqp_workspace(DAQPWorkspace *work, int n){
     work->eq = NULL;
     work->timer = NULL;
     work->Mop = NULL;
+    work->slack_group = NULL;
+    work->slack_t = NULL;
+    work->n_slack_groups = 0;
 
     reset_daqp_workspace(work);
 }
@@ -529,6 +563,40 @@ int daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_flo
         if(w_u != NULL) work->w_us[i] = w_u[i];
     }
     daqp_refresh_soft_weights(work);
+    return 1;
+}
+
+/*
+ * Shared slacks: the soft constraints with the same group id g >= 0 share one slack s for their upper sides and one
+ * for their lower sides,
+ *     l_i - s_l <= a_i'x <= u_i + s_u,
+ * instead of having a slack each (id -1; groups = NULL removes all groups). The penalty w*s + s^2/(2 rho) is given by
+ * daqp_set_soft_weights (one entry per constraint; rho is required, and rho and w are equal within a side. More
+ * generally, constraint i is relaxed by sqrt(rho_i/rho)*s, for an equal w_i*sqrt(rho_i)).
+ * The slacks are free. With w > 0, s >= 0 is needed: it is the constraint 0'x <= 0 + s, an additional soft constraint
+ * in the group with a zero row (for the lower sides: 0'x >= 0 - s). A nonzero bound gives another bound on s.
+ * daqp_solve returns DAQP_EXIT_UNSUPPORTED for other weights, and for AVIs, hierarchical and multistage problems.
+ * Returns 1 if successful, 0 for an id below -1 or if out of memory.
+ */
+int daqp_set_slack_groups(DAQPWorkspace *work, const int *groups){
+    int i, ng = 0;
+    const int m = work->m;
+    for(i = 0; groups != NULL && i < m; i++){
+        if(groups[i] < -1) return 0;
+        if(groups[i] >= ng) ng = groups[i]+1;
+    }
+    free(work->slack_t);
+    work->slack_t = NULL;
+    work->slack_group = NULL;
+    work->n_slack_groups = 0;
+    if(ng > 0){
+        work->slack_t = calloc(1, 4*(size_t)ng*sizeof(c_float) + (size_t)m*sizeof(int));
+        if(work->slack_t == NULL) return 0;
+        work->slack_group = (int*)(work->slack_t + 4*ng);
+        memcpy(work->slack_group, groups, (size_t)m*sizeof(int));
+        work->n_slack_groups = ng;
+    }
+    daqp_refresh_soft_weights(work); // The factorization of active soft constraints changes
     return 1;
 }
 
