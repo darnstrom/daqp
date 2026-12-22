@@ -235,9 +235,8 @@ static int daqp_feasibility_mode(const DAQPWorkspace *work){
         work->RinvD == NULL && work->v == NULL && work->Mop == NULL;
 }
 
-// With an implicit M, M*u costs more than an addition: also add the (at most) DAQP_ADD_MORE_MAX most violated of the
-// other constraints, if their violation is similar to that of the first one (min_val). With multiplier zero, the dual
-// iterate stays feasible, and the step to the next CSP is an ascent direction. (An implicit M has no simple bounds)
+// With an implicit M (which has no simple bounds), M*u costs more than an addition: also add the most violated of the
+// other constraints. Their multipliers are zero, which keeps the dual iterate feasible
 static void daqp_add_more_infeasible(DAQPWorkspace *work, const c_float min_val){
     int i, j, n = 0, ids[DAQP_ADD_MORE_MAX];
     c_float vs[DAQP_ADD_MORE_MAX]; // Violations of ids (negative, sorted)
@@ -245,18 +244,17 @@ static void daqp_add_more_infeasible(DAQPWorkspace *work, const c_float min_val)
         const c_float up = work->dupper[j]-work->Mu[j], lo = work->Mu[j]-work->dlower[j], v = up < lo ? up : lo;
         if(v >= DAQP_ADD_MORE_TOL*min_val || v >= -work->settings->primal_tol*work->scaling[j] ||
                 work->sense[j]&(DAQP_ACTIVE+DAQP_IMMUTABLE)) continue;
-        for(i = n; i > 0 && v < vs[i-1]; i--)
-            if(i < DAQP_ADD_MORE_MAX){ vs[i] = vs[i-1]; ids[i] = ids[i-1]; }
-        if(i < DAQP_ADD_MORE_MAX){ vs[i] = v; ids[i] = j; }
         if(n < DAQP_ADD_MORE_MAX) n++;
+        else if(v >= vs[n-1]) continue;
+        for(i = n-1; i > 0 && v < vs[i-1]; i--){ vs[i] = vs[i-1]; ids[i] = ids[i-1]; }
+        vs[i] = v; ids[i] = j;
     }
     for(i = 0; i < n && work->sing_ind == DAQP_EMPTY_IND; i++){
         j = ids[i];
         if(work->Mu[j] > work->dupper[j]) DAQP_SET_UPPER(j); else DAQP_SET_LOWER(j);
         daqp_add_constraint(work,j,0);
     }
-    // Drop the last addition if it depends on the others. If pivoting instead made another constraint
-    // singular, leave it to daqp_ldp (its multiplier might be nonzero)
+    // Drop the last addition if it is dependent (but not a constraint moved by pivoting: its multiplier might be nonzero)
     if(i > 0 && work->sing_ind != DAQP_EMPTY_IND && work->WS[work->sing_ind] == j) daqp_drop_singular_last(work);
 }
 
