@@ -235,44 +235,6 @@ static int daqp_feasibility_mode(const DAQPWorkspace *work){
         work->RinvD == NULL && work->v == NULL && work->Mop == NULL;
 }
 
-// With an implicit M (which has no simple bounds), M*u costs more than an addition: also add the most violated of the
-// other constraints. Their multipliers are zero, which keeps the dual iterate feasible
-static void daqp_add_more_infeasible(DAQPWorkspace *work, const c_float min_val){
-    DAQPMOperator *op = work->Mop;
-    int i, j, n = 0, *ids = op->more_ids;
-    c_float vs[DAQP_ADD_MORE_MAX]; // Violations of ids (negative, sorted)
-    // Adapt the limit to how many of the last additions are still active
-    for(i = 0, j = 0; i < op->n_more; i++) j += (work->sense[ids[i]] & DAQP_ACTIVE) != 0;
-    if(2*j > op->n_more){
-        op->more_max = 2*op->more_max < DAQP_ADD_MORE_MAX ? 2*op->more_max : DAQP_ADD_MORE_MAX;
-        op->more_gap = 0;
-    }
-    else if(2*j < op->n_more && (op->more_max /= 2) == 0){
-        op->more_max = 1;
-        op->more_gap = op->more_gap == 0 ? 1 : 2*op->more_gap < DAQP_ADD_MORE_MAX_GAP ? 2*op->more_gap : DAQP_ADD_MORE_MAX_GAP;
-        op->more_skip = op->more_gap;
-    }
-    op->n_more = 0;
-    if(op->more_skip > 0){ op->more_skip--; return; }
-    for(j = 0; j < work->m; j++){
-        const c_float up = work->dupper[j]-work->Mu[j], lo = work->Mu[j]-work->dlower[j], v = up < lo ? up : lo;
-        if(v >= DAQP_ADD_MORE_TOL*min_val || v >= -work->settings->primal_tol*work->scaling[j] ||
-                work->sense[j]&(DAQP_ACTIVE+DAQP_IMMUTABLE)) continue;
-        if(n < op->more_max) n++;
-        else if(v >= vs[n-1]) continue;
-        for(i = n-1; i > 0 && v < vs[i-1]; i--){ vs[i] = vs[i-1]; ids[i] = ids[i-1]; }
-        vs[i] = v; ids[i] = j;
-    }
-    for(i = 0; i < n && work->sing_ind == DAQP_EMPTY_IND; i++){
-        j = ids[i];
-        if(work->Mu[j] > work->dupper[j]) DAQP_SET_UPPER(j); else DAQP_SET_LOWER(j);
-        daqp_add_constraint(work,j,0);
-    }
-    op->n_more = i;
-    // Drop the last addition if it is dependent (but not a constraint moved by pivoting: its multiplier might be nonzero)
-    if(i > 0 && work->sing_ind != DAQP_EMPTY_IND && work->WS[work->sing_ind] == j) daqp_drop_singular_last(work);
-}
-
 // Add the most violated constraint to the working set. Returns 1 if one was added, 0 if none is
 // violated, and -1 if the simple bounds certify infeasibility (see daqp_box_farkas)
 int daqp_add_infeasible(DAQPWorkspace *work){
@@ -391,8 +353,8 @@ int daqp_add_infeasible(DAQPWorkspace *work){
         daqp_add_soft(work,add_ind,-min_val);
     else
         daqp_add_constraint(work,add_ind,isupper ? -min_val : min_val);
-    if(work->Mop != NULL && work->Mop->add_more && !(work->state & DAQP_STATE_NOISE_FLOOR))
-        daqp_add_more_infeasible(work,min_val);
+    if(work->Mop != NULL && work->Mop->add_more != NULL)
+        work->Mop->add_more(work->Mop->data,min_val);
     return 1;
 }
 

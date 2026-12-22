@@ -71,12 +71,6 @@ extern "C" {
 // normalized). Below it, the computed violation is rounding noise, on which a
 // degenerate working set can swap constraints indefinitely
 #define DAQP_ADD_NOISE_GAIN 10
-// Implicit M: at most DAQP_ADD_MORE_MAX (types.h) constraints are added together with the most violated one, if their
-// violation is at least this fraction of the largest (daqp_add_more_infeasible)
-#define DAQP_ADD_MORE_TOL 0.5
-// The limit starts at 1, and is doubled (halved) if most of the last additions are still active (are not). At zero, no
-// additions are made for 1,2,4,... iterations, but at most this many
-#define DAQP_ADD_MORE_MAX_GAP 8
 
 // Presolve (settings->presolve): tightened bounds are relaxed by DAQP_PRESOLVE_MARGIN
 // (relative), and only kept if they improve by DAQP_PRESOLVE_MIN_IMPROVEMENT (relative

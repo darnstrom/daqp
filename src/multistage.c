@@ -14,6 +14,11 @@
 #define D_PS 4
 #endif
 
+// Several constraints can be added to the working set per iteration (multistage_add_more)
+#define DAQP_ADD_MORE_MAX 4
+#define DAQP_ADD_MORE_TOL 0.5
+#define DAQP_ADD_MORE_MAX_GAP 8
+
 /*
  * Structure-exploiting multistage backend: DAQP's dual active-set method on the LDP in
  * v, with M accessed implicitly (DAQPMOperator) through Riccati recursions in
@@ -133,6 +138,9 @@ typedef struct{
     int own_mem; // Allocated by setup_daqp_multistage (else given by the caller)
     int bnb_in_mem; // Branch and bound is also in mem (else allocated)
     DAQPMOperator op;
+    // multistage_add_more: its last additions, the limit for the next ones, iterations until them, and their number
+    // after a failure
+    int more_ids[DAQP_ADD_MORE_MAX], n_more, more_max, more_skip, more_gap;
     // Warm start (multistage_ws_record): final working sets of the latest solves (newest first), as the state of each
     // constraint (wsc: its DAQP_MULTISTAGE_WS_BITS, 0 if inactive) and the list of the active ones (wsh, wsl of them)
     int ws_n, ws_alt, ws_two;
@@ -1897,6 +1905,48 @@ int daqp_multistage_nvmax(const DAQPMultistage *prob){
     return n;
 }
 
+// M*u costs more than an addition to the working set: after the most violated constraint (violation -min_val), also add
+// the most violated of the others, if their violation is at least DAQP_ADD_MORE_TOL of it. Their multipliers are zero,
+// which keeps the dual iterate feasible. The limit starts at 1, and is doubled (halved) if most of the last additions
+// are still active (are not). At zero, no additions are made for 1,2,4,... iterations, at most DAQP_ADD_MORE_MAX_GAP
+static void multistage_add_more(void *data, const c_float min_val){
+    DAQPMultistageWork *ow = (DAQPMultistageWork*)data;
+    DAQPWorkspace *work = ow->work;
+    int i, j, n = 0, *ids = ow->more_ids;
+    c_float vs[DAQP_ADD_MORE_MAX]; // Violations of ids (negative, sorted)
+    if(work->bnb != NULL || (work->state & DAQP_STATE_NOISE_FLOOR)) return; // (few iterations per node: little to gain)
+    // Adapt the limit to how many of the last additions are still active
+    for(i = 0, j = 0; i < ow->n_more; i++) j += (work->sense[ids[i]] & DAQP_ACTIVE) != 0;
+    if(2*j > ow->n_more){
+        ow->more_max = 2*ow->more_max < DAQP_ADD_MORE_MAX ? 2*ow->more_max : DAQP_ADD_MORE_MAX;
+        ow->more_gap = 0;
+    }
+    else if(2*j < ow->n_more && (ow->more_max /= 2) == 0){
+        ow->more_max = 1;
+        ow->more_gap = ow->more_gap == 0 ? 1 : 2*ow->more_gap < DAQP_ADD_MORE_MAX_GAP ? 2*ow->more_gap : DAQP_ADD_MORE_MAX_GAP;
+        ow->more_skip = ow->more_gap;
+    }
+    ow->n_more = 0;
+    if(ow->more_skip > 0){ ow->more_skip--; return; }
+    for(j = 0; j < work->m; j++){
+        const c_float up = work->dupper[j]-work->Mu[j], lo = work->Mu[j]-work->dlower[j], v = up < lo ? up : lo;
+        if(v >= DAQP_ADD_MORE_TOL*min_val || v >= -work->settings->primal_tol*work->scaling[j] ||
+                work->sense[j]&(DAQP_ACTIVE+DAQP_IMMUTABLE)) continue;
+        if(n < ow->more_max) n++;
+        else if(v >= vs[n-1]) continue;
+        for(i = n-1; i > 0 && v < vs[i-1]; i--){ vs[i] = vs[i-1]; ids[i] = ids[i-1]; }
+        vs[i] = v; ids[i] = j;
+    }
+    for(i = 0; i < n && work->sing_ind == DAQP_EMPTY_IND; i++){
+        j = ids[i];
+        if(work->Mu[j] > work->dupper[j]) DAQP_SET_UPPER(j); else DAQP_SET_LOWER(j);
+        daqp_add_constraint(work,j,0);
+    }
+    ow->n_more = i;
+    // Drop the last addition if it is dependent (but not a constraint moved by pivoting: its multiplier might be nonzero)
+    if(i > 0 && work->sing_ind != DAQP_EMPTY_IND && work->WS[work->sing_ind] == j) daqp_drop_singular_last(work);
+}
+
 // Set up in mem (size bytes), or in a block that is allocated (mem NULL)
 static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem, size_t size){
     const int nx0 = user->nx[0], nu0 = DAQP_MULTISTAGE_NU(user,0), own = mem == NULL;
@@ -1981,7 +2031,7 @@ static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem
     ow->op.product = multistage_product;
     ow->op.prox_center = multistage_prox_center;
     ow->op.prox_primal = multistage_prox_primal;
-    ow->op.add_more = 1;
+    ow->op.add_more = multistage_add_more;
     work->Mop = &ow->op;
     // Binary constraints: branch and bound (sized for nvmax; in the given memory if it has room, else allocated)
     for(i = 0, k = 0; i < ow->m; i++) k += (work->sense[i] & DAQP_BINARY) != 0;
@@ -2267,6 +2317,8 @@ static int multistage_solve_ldp(DAQPMultistageWork *ow){
     DAQPWorkspace *work = ow->work;
     int exitflag;
     if(work->bnb != NULL && ow->eps > 0) return DAQP_EXIT_NONCONVEX;
+    ow->more_max = 1;
+    ow->n_more = ow->more_skip = ow->more_gap = 0;
     if(work->bnb != NULL){
         // Candidates: the binary assignment of the latest solution, and that one stage later (if it differs). The better
         // feasible one is the incumbent of the tree
