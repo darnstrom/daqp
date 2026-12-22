@@ -11,14 +11,43 @@
 // halved during the last DAQP_PROX_STALL_ITERS outer iterations on an unchanged working set
 #define DAQP_PROX_STALL_ITERS 20
 #define DAQP_PROX_EPS_MIN 1e-9
+// An LP is solved again with this primal_tol if its solution is violated by more than 10 times this (see daqp_prox)
+#define DAQP_PROX_RETRY_TOL(tol) (10*(tol) > 1e-8 ? 10*(tol) : 1e-8)
 
 static int prox_project_step(DAQPWorkspace* work, c_float eps);
 static int prox_step(DAQPWorkspace* work, c_float* s_prev, c_float eps, int projected);
 static void prox_rescale(DAQPWorkspace* work, c_float eps, c_float eps_new, int weigh);
 static int prox_is_infeasible(const DAQPWorkspace* work);
+static int prox_solve(DAQPWorkspace* work);
+static int prox_is_violated(const DAQPWorkspace* work, c_float tol);
+
+// Solve with the proximal-point method. The working set of an LP can become (almost) dependent when
+// primal_tol is close to the rounding errors. The solution can then violate the constraints, although
+// the solver reports that it is optimal (or cycles). Such LPs are solved again from scratch,
+// with a larger primal_tol, and a solution that is still violated is not reported as optimal
+int daqp_prox(DAQPWorkspace *work){
+    const int check = work->Mop == NULL && work->Rinv == NULL && work->RinvD == NULL &&
+        work->bnb == NULL && work->avi == NULL && !DAQP_IS_HIERARCHICAL(work);
+    const c_float primal_tol = work->settings->primal_tol, retry_tol = DAQP_PROX_RETRY_TOL(primal_tol);
+    int exitflag = prox_solve(work);
+    if(check && (exitflag == DAQP_EXIT_CYCLE || (exitflag > 0 && prox_is_violated(work,10*retry_tol)))){
+        int i;
+        const int iterations = work->iterations, outer_iter = work->outer_iter;
+        for(i = 0; i < work->n; i++) work->x[i] = 0;
+        daqp_deactivate_constraints(work);
+        daqp_reactivate_constraints(work);
+        work->settings->primal_tol = retry_tol;
+        exitflag = prox_solve(work);
+        work->settings->primal_tol = primal_tol;
+        work->iterations += iterations;
+        work->outer_iter += outer_iter;
+        if(exitflag > 0 && prox_is_violated(work,10*retry_tol)) exitflag = DAQP_EXIT_CYCLE;
+    }
+    return exitflag;
+}
 
 /* --------------------------------------------------------------------------
- * daqp_prox  --  outer proximal-point / semi-proximal loop
+ * prox_solve  --  outer proximal-point / semi-proximal loop
  *
  * QP problems (Rinv or RinvD is set):
  *   Diagonal Hessians use a semi-proximal method, perturbing only singular
@@ -31,7 +60,7 @@ static int prox_is_infeasible(const DAQPWorkspace* work);
  * LP problems (Rinv == NULL && RinvD == NULL):
  *   Classical regularisation-based smoothing with adaptive eps.
  * --------------------------------------------------------------------------*/
-int daqp_prox(DAQPWorkspace *work){
+static int prox_solve(DAQPWorkspace *work){
     int i, total_iter = 0;
     c_float s_prev = -1; // Exact step length of the latest prox_step (-1: none)
     int center_relaxed = 0;
@@ -547,6 +576,24 @@ static int prox_is_infeasible(const DAQPWorkspace* work){
         norm += q < 0 ? -q : q;
     }
     return wrong <= 1e-8*norm && gap > work->settings->primal_tol*norm;
+}
+
+// Whether x violates a (hard) constraint by more than tol
+// (relative to the norm of its row and to its bound)
+static int prox_is_violated(const DAQPWorkspace* work, c_float tol){
+    int i, j;
+    const DAQPProblem* qp = work->qp;
+    for(i = 0; i < work->m; i++){
+        c_float ax = 0, viol, bound, scale;
+        if((work->sense[i] & DAQP_SOFT) || (work->sense[i] & (DAQP_ACTIVE+DAQP_IMMUTABLE)) == DAQP_IMMUTABLE) continue; // (ignored)
+        if(i < work->ms) ax = work->x[i];
+        else for(j = 0; j < work->n; j++) ax += qp->A[(size_t)(i-work->ms)*work->n+j]*work->x[j];
+        bound = ax > qp->bupper[i] ? qp->bupper[i] : qp->blower[i];
+        viol = ax > qp->bupper[i] ? ax-bound : bound-ax;
+        scale = work->scaling != NULL ? work->scaling[i] : 1;
+        if(viol*scale > tol*(1+fabs(bound)*scale)) return 1;
+    }
+    return 0;
 }
 
 // The objective of the solution, as in daqp_extract_result (for a QP, it includes the
