@@ -255,7 +255,9 @@ static void daqp_add_more_infeasible(DAQPWorkspace *work, const c_float min_val)
         if(work->Mu[j] > work->dupper[j]) DAQP_SET_UPPER(j); else DAQP_SET_LOWER(j);
         daqp_add_constraint(work,j,0);
     }
-    if(i > 0 && work->sing_ind != DAQP_EMPTY_IND) daqp_drop_singular_last(work); // Dependent on the others
+    // Drop the last addition if it depends on the others. If pivoting instead made another constraint
+    // singular, leave it to daqp_ldp (its multiplier might be nonzero)
+    if(i > 0 && work->sing_ind != DAQP_EMPTY_IND && work->WS[work->sing_ind] == j) daqp_drop_singular_last(work);
 }
 
 // Add the most violated constraint to the working set. Returns 1 if one was added, 0 if none is
