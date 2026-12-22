@@ -147,6 +147,8 @@ int main(int argc, char **argv){
         static int sw[MG], gr[MG];
         static double As[MG*NMAX], bus[MG], bls[MG], rls[MG], rus[MG], wls[MG], wus[MG];
         const int mt = m + 2*ng;
+        double gw[2*GMAX]; // (the linear weights of the slacks)
+        for(int g = 0; g < ng; g++){ gw[2*g] = gwu[g]; gw[2*g+1] = gwl[g]; }
         memset(As, 0, sizeof(As));
         memcpy(As, A, sizeof(double)*mg*n);
         for(int i = 0; i < mt; i++){
@@ -156,7 +158,7 @@ int main(int argc, char **argv){
             bus[i] = zero ? (lower ? DAQP_INF : 0) : bu[i];
             bls[i] = zero ? (lower ? 0 : -DAQP_INF) : bl[i];
             rls[i] = zero ? 1 : rl[i]; rus[i] = zero ? 1 : ru[i];
-            wls[i] = zero ? gwl[g] : wl[i]; wus[i] = zero ? gwu[g] : wu[i];
+            wls[i] = gr[i] >= 0 && (sw[i] & DAQP_SOFT) ? 0 : wl[i]; wus[i] = gr[i] >= 0 && (sw[i] & DAQP_SOFT) ? 0 : wu[i];
         }
         DAQPProblem qp = {n, mt, ms, H, f, As, bus, bls, sw, NULL, 0, 0};
         DAQPWorkspace work; memset(&work, 0, sizeof(work));
@@ -166,7 +168,7 @@ int main(int argc, char **argv){
         double st;
         if(setup_daqp(&qp, &work, &st) < 0){ printf("test %d: setup failed\n", k); fails++; continue; }
         daqp_set_soft_weights(&work, rls, rus, wls, wus);
-        if(!daqp_set_slack_groups(&work, gr)){ printf("test %d: groups rejected\n", k); fails++; continue; }
+        if(!daqp_set_slack_groups(&work, gr, gw)){ printf("test %d: groups rejected\n", k); fails++; continue; }
         for(int warm = 0; warm < 2; warm++){
             if(warm){
                 for(int i = 0; i < n; i++) f[i] += 5*randu();

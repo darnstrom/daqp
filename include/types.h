@@ -188,7 +188,6 @@ typedef struct{
     int n_prox;
     int *bin_ids; // Binary constraints (if BnB)
     int nb;
-    int *slack_group;
 }DAQPLDPData;
 
 /*
@@ -255,7 +254,6 @@ typedef struct{
     c_float* blr;
     int* sr;
     c_float* rho_r; // Soft weights of the reduced constraints (one block)
-    int* group_r; // Slack groups of the reduced constraints
     // The LDP of the problem that is not in the workspace (the reduced one,
     // unless it is installed)
     DAQPLDPData other;
@@ -289,6 +287,16 @@ typedef struct{
     c_float* V; // Householder vectors of the eliminations (packed, n(n+1)/2)
     c_float* tau; // Householder scalars (n)
 }DAQPHierarchy;
+
+// Shared slacks (daqp_set_slack_groups), one per side k = 2*g+lower of a group g
+typedef struct{
+    int n; // Number of sides
+    int *group; // Group of each constraint (-1: a slack of its own)
+    int *floor; // The constraint t >= 0 of each side (-1: none)
+    c_float *w; // Linear weights
+    c_float *t, *omega; // The slacks are t-omega (omega: w if the side is in the working set, else 0)
+    c_float *dupper, *dlower; // The bounds of the constraints, while those in the workspace are relaxed
+}DAQPSharedSlacks;
 
 typedef struct{
     DAQPProblem* qp;
@@ -378,13 +386,7 @@ typedef struct{
     // Implicit M (NULL if M is formed); last, to keep the layout above
     DAQPMOperator* Mop;
 
-    // Shared slacks (see daqp_set_slack_groups; NULL if there are none). Always part of the
-    // workspace, but only used with DAQP_SHARED_SLACK
-    int *slack_group; // Group id per constraint (-1: a slack of its own)
-    int n_slack_groups;
-    int *slack_floor; // Per group side (2*g+lower): the constraint s >= 0 (-1: none)
-    c_float *slack_t; // Per group side (2*g+lower): the normalized slack, and (after all of these) its bound;
-                      // then the bounds of the constraints during the scan
+    DAQPSharedSlacks* shared; // Shared slacks (NULL if there are none; only used with DAQP_SHARED_SLACK)
 }DAQPWorkspace;
 
 # ifdef __cplusplus

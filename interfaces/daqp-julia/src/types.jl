@@ -190,10 +190,5 @@ struct Workspace
     state::Cint
 
     Mop::Ptr{Cvoid} # Implicit M (see multistage.c)
-
-    # Shared slacks (see daqp_set_slack_groups)
-    slack_group::Ptr{Cint}
-    n_slack_groups::Cint
-    slack_floor::Ptr{Cint}
-    slack_t::Ptr{Cdouble}
+    shared::Ptr{Cvoid} # Shared slacks (see shared_slack.c)
 end

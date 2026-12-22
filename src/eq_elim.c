@@ -447,7 +447,7 @@ static int eq_is_worthwhile(const DAQPWorkspace* work, const DAQPProblem* qp, co
 int daqp_eq_wanted(const DAQPWorkspace* work, const DAQPProblem* qp, const int mask){
     int n_eq;
     const int policy = work->settings->eq_reduction;
-    if(policy == DAQP_EQ_REDUCTION_OFF) return 0;
+    if(policy == DAQP_EQ_REDUCTION_OFF || DAQP_HAS_GROUPS(work)) return 0;
     if(policy != DAQP_EQ_REDUCTION_ON && !(mask&DAQP_UPDATE_eliminate)) return 0;
     if(qp->A == NULL || qp->m <= qp->ms || work->sense == NULL) return 0;
     // A hierarchy refers to the constraints by their index
@@ -484,8 +484,6 @@ static void eq_free_reduced_ldp(DAQPEqElim* eq){
     memset(d,0,sizeof(DAQPLDPData));
     free(eq->rho_r);
     eq->rho_r = NULL;
-    free(eq->group_r);
-    eq->group_r = NULL;
 }
 
 // Storage of the LDP of the reduced problem (which has no simple bounds)
@@ -1153,7 +1151,6 @@ static void eq_swap_ldp(DAQPWorkspace* work, DAQPLDPData* d){
     DAQP_SWAP(c_float*,work->rho_us,d->rho_us);
     DAQP_SWAP(c_float*,work->w_ls,d->w_ls);
     DAQP_SWAP(c_float*,work->w_us,d->w_us);
-    DAQP_SWAP(int*,work->slack_group,d->slack_group);
     DAQP_SWAP(int,work->state,d->state);
     DAQP_SWAP(int,work->n_prox,d->n_prox);
     if(work->bnb != NULL){
@@ -1188,12 +1185,6 @@ int daqp_eq_install(DAQPWorkspace* work){
             d->w_ls[c] = work->w_ls[id];
             d->w_us[c] = work->w_us[id];
         }
-    }
-    d->slack_group = NULL;
-    if(DAQP_HAS_GROUPS(work)){
-        if(eq->group_r == NULL) eq->group_r = malloc((size_t)eq->mr*sizeof(int));
-        d->slack_group = eq->group_r;
-        for(c = 0; c < eq->mr; c++) d->slack_group[c] = work->slack_group[eq->keep[c]];
     }
     eq_swap_ldp(work,d);
     eq->installed = 1;

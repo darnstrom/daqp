@@ -10,6 +10,7 @@ set(
     "${CMAKE_CURRENT_SOURCE_DIR}/factorization.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/hierarchical.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/presolve.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/shared_slack.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/utils.c"
 )
 if(DAQP_MULTISTAGE)

@@ -453,6 +453,19 @@ static double *KH = NULL, *Kf = NULL, *KA = NULL;
 static int Kn = 0, Km = 0;
 
 // Solve the condensed QP with dense DAQP; z is the resulting trajectory
+// The weights and groups of the soft constraints (the linear weights in a group are those of its slacks, w*sqrt(rho))
+static void set_weights(DAQPWorkspace* work, const Gen* g){
+    if(g->group == NULL){ daqp_set_soft_weights(work, g->rl, g->ru, g->wl, g->wu); return; }
+    double *wl = calloc(2*g->m+1, sizeof(double)), *wu = wl+g->m, *w = calloc(2*(g->prob.N+1), sizeof(double));
+    for(int i = 0; i < g->m; i++){
+        const int k = g->group[i];
+        if(k < 0){ wl[i] = g->wl[i]; wu[i] = g->wu[i]; }
+        else{ w[2*k] = g->wu[i]*sqrt(g->ru[i]); w[2*k+1] = g->wl[i]*sqrt(g->rl[i]); }
+    }
+    daqp_set_soft_weights(work, g->rl, g->ru, wl, wu);
+    daqp_set_slack_groups(work, g->group, w);
+    free(wl); free(w);
+}
 static int solve_dense(const Gen* g, double* z, double* fval, double* time){
     const DAQPMultistage* o = &g->prob;
     int nv = g->nv, nz = g->nz, m = g->m;
@@ -509,8 +522,7 @@ static int solve_dense(const Gen* g, double* z, double* fval, double* time){
         double st;
         res.exitflag = setup_daqp(&qp, &w, &st);
         if(res.exitflag >= 0){
-            daqp_set_soft_weights(&w, g->rl, g->ru, g->wl, g->wu);
-            if(g->group != NULL) daqp_set_slack_groups(&w, g->group);
+            set_weights(&w, g);
             daqp_solve(&res, &w);
             free_daqp_workspace(&w);
             free_daqp_ldp(&w);
@@ -1546,8 +1558,7 @@ int main(int argc, char** argv){
         ext_mem = (feat & F_BIN) ? (k/12)%2 : k%2 ? 1 + (k/2)%2 : 0; // (every other test in given memory)
         ext_bnb = k%12 == 2; // (else allocated, unless it fits anyway)
         int es = setup_daqp_multistage(&g.prob, &work);
-        if(es >= 0 && g.rl != NULL) daqp_set_soft_weights(&work, g.rl, g.ru, g.wl, g.wu);
-        if(es >= 0 && g.group != NULL) daqp_set_slack_groups(&work, g.group);
+        if(es >= 0 && g.rl != NULL) set_weights(&work, &g);
         double* lam = malloc((g.m+1)*sizeof(double));
         DAQPResult res; res.x = zo; res.lam = lam;
         const int det0 = elim_detected;
@@ -1790,7 +1801,7 @@ int main(int argc, char** argv){
                 int ex = daqp_multistage_update(&work, 0);
                 if(ex != DAQP_EXIT_UNSUPPORTED){ ok = 0; printf("test %d: unfixed x0 gives %d\n", k, ex); }
             }
-            daqp_set_slack_groups(&work, NULL); // (with given memory, not freed with the workspace)
+            daqp_set_slack_groups(&work, NULL, NULL); // (with given memory, not freed with the workspace)
             free_daqp_multistage(&work);
         }
         ext_release();

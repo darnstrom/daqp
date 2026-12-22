@@ -1179,17 +1179,11 @@ static int multistage_activate(DAQPMultistageWork *ow){
     // (rounded down to a panel; staircase)
     blasfeo_dgese(kb, kb, 0.0, &G, 0, 0);
     for(i = 0; i < kb; i++) if(rho[i] != 0) BLASFEO_DMATEL(&G, i, i) = rho[i];
-    // Shared slacks: e*e' for the rows of each side of a group (slack_t: 1 + the latest row of a side, xldl: 1 + the
-    // one before each row)
-    for(i = 0; DAQP_HAS_GROUPS(work) && i < 2*work->n_slack_groups; i++) work->slack_t[i] = 0;
-    for(i = 0; DAQP_HAS_GROUPS(work) && i < kb; i++){
+    // Shared slacks: e*e' for the rows of each side of a group
+    for(i = 1; DAQP_HAS_GROUPS(work) && i < kb; i++){
         const int side = daqp_slack_side(work, work->WS[i]);
-        if(side < 0) continue;
-        const c_float e = daqp_slack_coef(work, work->WS[i]);
-        work->xldl[i] = work->slack_t[side];
-        work->slack_t[side] = i+1;
-        for(j = (int)work->xldl[i]-1; j >= 0; j = (int)work->xldl[j]-1)
-            BLASFEO_DMATEL(&G, i, j) = e*daqp_slack_coef(work, work->WS[j]);
+        for(j = 0; side >= 0 && j < i; j++) if(daqp_slack_side(work, work->WS[j]) == side)
+            BLASFEO_DMATEL(&G, i, j) = daqp_slack_coef(work, work->WS[i])*daqp_slack_coef(work, work->WS[j]);
     }
     for(j0 = 0; j0 < n; j0 += DAQP_MULTISTAGE_ACT_COLS){
         b = n - j0 < DAQP_MULTISTAGE_ACT_COLS ? n - j0 : DAQP_MULTISTAGE_ACT_COLS;
@@ -1371,7 +1365,7 @@ static void multistage_ws_shift_map(DAQPMultistageWork *ow){
 static int multistage_ws_src(const DAQPMultistageWork *ow, const int d){
     const int s = ow->wssrc[d];
     return s >= 0 && multistage_ws_mutable(ow, d) && multistage_ws_mutable(ow, s) &&
-        (!ow->zrow[d] || (DAQP_HAS_GROUPS(ow->work) && ow->work->slack_group[d] >= 0)) ? s : -1;
+        (!ow->zrow[d] || (DAQP_HAS_GROUPS(ow->work) && ow->work->shared->group[d] >= 0)) ? s : -1;
 }
 // Drop the history of working sets
 static void multistage_ws_forget(DAQPMultistageWork *ow){
@@ -2391,9 +2385,9 @@ void daqp_multistage_solve(DAQPResult *res, DAQPWorkspace *work){
     ow->stau = -1; // (the factorization of the sensitivities is of the latest solve)
     const int infeasible = ow->infeasible || multistage_x0_infeasible(ow);
     // (the bounds on a fixed x_0 alone are not in the LDP, and would not move a shared slack)
-    int groups_ok = daqp_check_slack_groups(work, ow->zrow);
+    int groups_ok = !DAQP_HAS_GROUPS(work) || daqp_check_slack_groups(work, ow->zrow);
     for(i = 0; DAQP_HAS_GROUPS(work) && i < ow->st[0].nb; i++)
-        if((ow->eqf[i] & DAQP_MULTISTAGE_EQ_X0) && DAQP_IS_SOFT(i) && work->slack_group[i] >= 0) groups_ok = 0;
+        if((ow->eqf[i] & DAQP_MULTISTAGE_EQ_X0) && DAQP_IS_SOFT(i) && work->shared->group[i] >= 0) groups_ok = 0;
     if(!ow->fact_ok || !groups_ok){ // (fact_ok: kept after a failed factorization at a setup with given memory)
         res->exitflag = groups_ok ? DAQP_EXIT_NONCONVEX : DAQP_EXIT_UNSUPPORTED; res->iter = res->nodes = 0; res->soft_slack = 0;
         ow->sens_valid = ow->sens_point = 0;
@@ -2800,8 +2794,8 @@ void free_daqp_multistage(DAQPWorkspace *work){
         free(mem);
         free(work->rho_ls); // (the soft weights, if daqp_set_soft_weights allocated them: one block)
         work->rho_ls = work->rho_us = work->w_ls = work->w_us = NULL;
-        free(work->slack_t); // (daqp_set_slack_groups)
-        work->slack_t = NULL; work->slack_group = work->slack_floor = NULL; work->n_slack_groups = 0;
+        free(work->shared); // (daqp_set_slack_groups)
+        work->shared = NULL;
         free_daqp_workspace(work);
     }
     else if(ow->bnb_in_mem) work->bnb = NULL;

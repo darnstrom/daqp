@@ -58,11 +58,11 @@ int main(int argc, char **argv){
             group[i] = grouped && i < nd ? 0 : -1;
             if(grouped && i < nd) rl[i] = ru[i] = rl[0]; // (equal weights in the group)
         }
-        for(int i = 0; i < nd; i++) wl[i] = wu[i] = w;
+        for(int i = 0; i < nd; i++) wl[i] = wu[i] = grouped ? 0 : w; // (else the weight of the shared slack)
         if(grouped){ // the lower bound on the shared slack: a zero row in the group, last
             for(int j = 0; j < n; j++) A[m*n+j] = 0;
             bu[m] = 0; bl[m] = -DAQP_INF; group[m] = 0;
-            rl[m] = ru[m] = rl[0]; wl[m] = wu[m] = w;
+            rl[m] = ru[m] = rl[0]; wl[m] = wu[m] = 0;
         }
         // the soft version (cold, and warm from both duplicates active with fixed slacks)
         for(int warm = 0; warm < 2; warm++){
@@ -75,7 +75,8 @@ int main(int argc, char **argv){
             work.settings->iter_limit = 2000;
             daqp_set_soft_weights(&work, rl, ru, wl, wu);
             if(grouped){
-                daqp_set_slack_groups(&work, group);
+                const double omega[2] = {w*sqrt(rl[0]), w*sqrt(rl[0])};
+                daqp_set_slack_groups(&work, group, omega);
                 work.settings->primal_tol = 1e-9; // (the slack is within primal_tol of its bound)
             }
             DAQPResult res; res.x = x; res.lam = lam;

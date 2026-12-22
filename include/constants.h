@@ -15,7 +15,7 @@ extern "C" {
 // Whether there are shared slacks (daqp_set_slack_groups). Constant without DAQP_SHARED_SLACK: all of their code in the
 // solver is behind this, and is then removed by the compiler
 #ifdef DAQP_SHARED_SLACK
-#define DAQP_HAS_GROUPS(work) ((work)->slack_group != NULL)
+#define DAQP_HAS_GROUPS(work) ((work)->shared != NULL)
 #else
 #define DAQP_HAS_GROUPS(work) 0
 #endif
