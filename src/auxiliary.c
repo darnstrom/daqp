@@ -379,6 +379,18 @@ int daqp_add_infeasible(DAQPWorkspace *work){
     // Set lam = lam_star
     c_float *swp_ptr;
     swp_ptr=work->lam; work->lam = work->lam_star; work->lam_star=swp_ptr;
+    // The first member of a side of a group with a linear weight: s >= 0 first, with the multiplier w. The side is then
+    // at its optimum s = 0 as before (else s < 0: the dual objective decreases, and u overshoots)
+    const int side = daqp_slack_side(work,add_ind);
+    if(side >= 0 && work->slack_floor[side] >= 0 && work->slack_t[side+2*work->n_slack_groups] == 0){
+        const int z = work->slack_floor[side];
+        if(isupper) DAQP_SET_UPPER(z);
+        else DAQP_SET_LOWER(z);
+        const c_float w = daqp_linear_weight(work,z);
+        if(z == add_ind) min_val = w > -min_val ? -w : min_val;
+        else if(w > 0 && !DAQP_IS_ACTIVE(z)) daqp_add_constraint(work,z,isupper ? w : -w);
+        if(work->sing_ind != DAQP_EMPTY_IND) return 1;
+    }
     if(DAQP_IS_LINEAR(add_ind)) // (a jump to w might decrease the dual objective)
         daqp_add_constraint(work,add_ind,0);
     else if(DAQP_IS_SOFT(add_ind) && work->bnb == NULL && daqp_soft_w(work,add_ind) > 0)
@@ -990,6 +1002,7 @@ int daqp_refine_step(DAQPWorkspace *work, const c_float *r, c_float *du, const c
     const int na = work->n_active;
     if(na == 0 || work->sing_ind != DAQP_EMPTY_IND || work->bnb != NULL || work->n_prox > 0) return DAQP_EXIT_UNSUPPORTED;
     work->reuse_ind = 0; // xldl, zldl: scratch
+    if(work->slack_group != NULL) daqp_shared_slacks(work); // (lam_star changes at each step)
     for(i = 0; i < na; i++){
         const int id = work->WS[i];
         work->xldl[i] = r[id]*(work->scaling != NULL ? work->scaling[id] : 1);

@@ -381,6 +381,7 @@ typedef struct{
     // Shared slacks (see daqp_set_slack_groups; NULL if there are none)
     int *slack_group; // Group id per constraint (-1: a slack of its own)
     int n_slack_groups;
+    int *slack_floor; // Per group side (2*g+lower): the constraint s >= 0 (-1: none)
     c_float *slack_t; // Per group side (2*g+lower): the normalized slack, and (after all of these) its bound
 }DAQPWorkspace;
 

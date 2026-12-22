@@ -6,25 +6,41 @@
 #include <string.h>
 #include <math.h>
 
-// Whether the shared slacks (daqp_set_slack_groups) are supported
-static int daqp_check_slack_groups(DAQPWorkspace *work){
-    int i, side;
+// Whether the shared slacks (daqp_set_slack_groups) are supported. Finds the row s >= 0 of each side of a group
+// (zrow: whether each row of M is zero, NULL: from M), which a linear weight requires
+int daqp_check_slack_groups(DAQPWorkspace *work, const char *zrow){
+    int i, j, side;
+    const int nk = 2*work->n_slack_groups;
     if(work->slack_group == NULL) return 1;
-    if(work->avi != NULL || work->Mop != NULL || DAQP_IS_HIERARCHICAL(work)) return 0;
+    if(work->avi != NULL || DAQP_IS_HIERARCHICAL(work)) return 0;
 #ifdef DAQP_SOFT_WEIGHTS
     if(work->rho_ls == NULL) return 0;
-    for(i = 0; i < 2*work->n_slack_groups; i++) work->slack_t[i] = -1; // (w*sqrt(rho) of the side: scratch)
-    for(i = 0; i < work->m; i++)
-        for(side = 0; DAQP_IS_SOFT(i) && work->slack_group[i] >= 0 && side < 2; side++){
+    c_float *omega = work->slack_t, *used = work->slack_t+nk; // (scratch: w*sqrt(rho), and whether a bound is finite)
+    for(i = 0; i < nk; i++){ omega[i] = -1; used[i] = 0; work->slack_floor[i] = -1; }
+    for(i = 0; i < work->m; i++){
+        if(!DAQP_IS_SOFT(i) || work->slack_group[i] < 0) continue;
+        const int finite[2] = {work->dupper[i] < 1e-6*DAQP_INF, work->dlower[i] > -1e-6*DAQP_INF}; // (scaled)
+        int zero = zrow != NULL ? zrow[i] : i >= work->ms;
+        for(j = 0; zrow == NULL && zero && j < work->n; j++) zero = work->M[(size_t)(i-work->ms)*work->n+j] == 0;
+        for(side = 0; side < 2; side++){
             const c_float rho = side ? work->rho_ls[i] : work->rho_us[i], w = side ? work->w_ls[i] : work->w_us[i];
-            c_float *omega = work->slack_t + 2*work->slack_group[i]+side;
+            const c_float smin = side ? work->dlower[i] : -work->dupper[i];
+            const int k = 2*work->slack_group[i]+side, z = work->slack_floor[k];
             if(!(rho > 0 && rho < DAQP_INF)) return 0;
-            if(*omega < 0) *omega = w*sqrt(rho);
-            if(fabs(*omega - w*sqrt(rho)) > 1e-9*(*omega)) return 0;
+            if(omega[k] < 0) omega[k] = w*sqrt(rho);
+            if(fabs(omega[k] - w*sqrt(rho)) > 1e-9*omega[k]) return 0;
+            if(finite[side]) used[k] = 1;
+            if(zero && finite[side] && !finite[!side] && smin >= -work->settings->primal_tol &&
+                    (z < 0 || smin*sqrt(z >= 0 ? (side ? work->rho_ls[z] : work->rho_us[z]) : rho) >
+                     (side ? work->dlower[z] : -work->dupper[z])*sqrt(rho)))
+                work->slack_floor[k] = i; // (the largest one)
         }
+    }
+    for(i = 0; i < nk; i++) if(omega[i] > 0 && used[i] && work->slack_floor[i] < 0) return 0;
+    for(i = 0; i < 2*nk; i++) work->slack_t[i] = 0;
     return 1;
 #else
-    (void)i; (void)side;
+    (void)i; (void)j; (void)side; (void)nk; (void)zrow;
     return 0;
 #endif
 }
@@ -46,7 +62,7 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
         res->exitflag = work->eq->error;
         return;
     }
-    if(!daqp_check_slack_groups(work)){
+    if(!daqp_check_slack_groups(work,NULL)){
         res->exitflag = DAQP_EXIT_UNSUPPORTED;
         return;
     }
@@ -409,7 +425,7 @@ void free_daqp_ldp(DAQPWorkspace *work){
     work->w_us = NULL;
     free(work->slack_t); // (one block, with the groups)
     work->slack_t = NULL;
-    work->slack_group = NULL;
+    work->slack_group = work->slack_floor = NULL;
     work->n_slack_groups = 0;
 
     work->sense = NULL;
@@ -485,7 +501,7 @@ void init_daqp_workspace(DAQPWorkspace *work, int n){
     work->eq = NULL;
     work->timer = NULL;
     work->Mop = NULL;
-    work->slack_group = NULL;
+    work->slack_group = work->slack_floor = NULL;
     work->slack_t = NULL;
     work->n_slack_groups = 0;
 
@@ -573,9 +589,12 @@ int daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_flo
  * instead of having a slack each (id -1; groups = NULL removes all groups). The penalty w*s + s^2/(2 rho) is given by
  * daqp_set_soft_weights (one entry per constraint; rho is required, and rho and w are equal within a side. More
  * generally, constraint i is relaxed by sqrt(rho_i/rho)*s, for an equal w_i*sqrt(rho_i)).
- * The slacks are free. With w > 0, s >= 0 is needed: it is the constraint 0'x <= 0 + s, an additional soft constraint
- * in the group with a zero row (for the lower sides: 0'x >= 0 - s). A nonzero bound gives another bound on s.
- * daqp_solve returns DAQP_EXIT_UNSUPPORTED for other weights, and for AVIs, hierarchical and multistage problems.
+ * With w > 0, the group has to contain s >= 0, which is the constraint 0'x <= 0 + s: an additional soft constraint with
+ * a zero row (for the lower sides: 0'x >= 0 - s; not both in one row). A bound -c gives s >= c, for c >= 0.
+ * Solves return DAQP_EXIT_UNSUPPORTED for other weights, without that row, and for AVIs and hierarchical problems.
+ * Multistage problems: called after the setup. The groups can span stages, but not include bounds on a fixed x_0
+ * (DAQP_EXIT_UNSUPPORTED; as general constraints they can), and there are no sensitivities. With given
+ * memory (setup_daqp_multistage_mem), groups = NULL frees the groups before free_daqp_multistage.
  * Returns 1 if successful, 0 for an id below -1 or if out of memory.
  */
 int daqp_set_slack_groups(DAQPWorkspace *work, const int *groups){
@@ -587,12 +606,13 @@ int daqp_set_slack_groups(DAQPWorkspace *work, const int *groups){
     }
     free(work->slack_t);
     work->slack_t = NULL;
-    work->slack_group = NULL;
+    work->slack_group = work->slack_floor = NULL;
     work->n_slack_groups = 0;
     if(ng > 0){
-        work->slack_t = calloc(1, 4*(size_t)ng*sizeof(c_float) + (size_t)m*sizeof(int));
+        work->slack_t = calloc(1, 4*(size_t)ng*sizeof(c_float) + (2*(size_t)ng+m)*sizeof(int));
         if(work->slack_t == NULL) return 0;
-        work->slack_group = (int*)(work->slack_t + 4*ng);
+        work->slack_floor = (int*)(work->slack_t + 4*ng);
+        work->slack_group = work->slack_floor + 2*ng;
         memcpy(work->slack_group, groups, (size_t)m*sizeof(int));
         work->n_slack_groups = ng;
     }

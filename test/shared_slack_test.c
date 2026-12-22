@@ -105,6 +105,7 @@ int main(int argc, char **argv){
             // Linear weights (none in every fifth problem, and in a third of the sides)
             gwl[g] = (k%5 == 4 || rand()%3 == 0) ? 0 : pow(10, randu());
             gwu[g] = (k%5 == 4 || rand()%3 == 0) ? 0 : pow(10, randu());
+            if(k%4 == 1){ gwl[g] *= 1000; gwu[g] *= 1000; } // (nearly exact penalties)
         }
         for(int i = 0; i < m; i++){
             const int soft = i < neq + ms ? (i < ms && rand()%3 == 0) : rand()%4 != 0;
