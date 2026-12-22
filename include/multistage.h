@@ -80,6 +80,7 @@ int daqp_multistage_refine(DAQPWorkspace *work, c_float *x, const c_float tol);
 int daqp_multistage_duals(DAQPWorkspace *work, c_float *lam, c_float *pi);
 // Derivative of the latest solution for the perturbation seed (tau 0: exact, > 0: smoothed; docs/docs/sensitivity.md),
 // with dx, dlam and dpi as res->x and daqp_multistage_duals (each may be NULL). Returns 1, or 0 if unavailable
+// (also with shared slacks, daqp_set_slack_groups)
 int daqp_multistage_sensitivity(DAQPWorkspace *work, const c_float tau, const DAQPMultistage *seed,
         c_float *dx, c_float *dlam, c_float *dpi);
 // Instead of a solve: x and lam (as res->x and daqp_multistage_duals) as the solution of the data of the latest update
