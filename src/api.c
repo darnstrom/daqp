@@ -11,7 +11,7 @@
 int daqp_check_slack_groups(DAQPWorkspace *work, const char *zrow){
     int i, j, side;
     const int nk = 2*work->n_slack_groups;
-    if(work->slack_group == NULL) return 1;
+    if(!DAQP_HAS_GROUPS(work)) return 1;
     if(work->avi != NULL || DAQP_IS_HIERARCHICAL(work)) return 0;
 #ifdef DAQP_SOFT_WEIGHTS
     if(work->rho_ls == NULL) return 0;
@@ -62,7 +62,7 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
         res->exitflag = work->eq->error;
         return;
     }
-    if(!daqp_check_slack_groups(work,NULL)){
+    if(DAQP_HAS_GROUPS(work) && !daqp_check_slack_groups(work,NULL)){
         res->exitflag = DAQP_EXIT_UNSUPPORTED;
         return;
     }
@@ -595,11 +595,15 @@ int daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_flo
  * Multistage problems: called after the setup. The groups can span stages, but not include bounds on a fixed x_0
  * (DAQP_EXIT_UNSUPPORTED; as general constraints they can), and there are no sensitivities. With given
  * memory (setup_daqp_multistage_mem), groups = NULL frees the groups before free_daqp_multistage.
- * Returns 1 if successful, 0 for an id below -1 or if out of memory.
+ * Returns 1 if successful, 0 for an id below -1, if out of memory, or if the build has no support for shared slacks
+ * (DAQP_SHARED_SLACK).
  */
 int daqp_set_slack_groups(DAQPWorkspace *work, const int *groups){
     int i, ng = 0;
     const int m = work->m;
+#ifndef DAQP_SHARED_SLACK
+    if(groups != NULL) return 0;
+#endif
     for(i = 0; groups != NULL && i < m; i++){
         if(groups[i] < -1) return 0;
         if(groups[i] >= ng) ng = groups[i]+1;
@@ -609,9 +613,9 @@ int daqp_set_slack_groups(DAQPWorkspace *work, const int *groups){
     work->slack_group = work->slack_floor = NULL;
     work->n_slack_groups = 0;
     if(ng > 0){
-        work->slack_t = calloc(1, 4*(size_t)ng*sizeof(c_float) + (2*(size_t)ng+m)*sizeof(int));
+        work->slack_t = calloc(1, 4*(size_t)ng*sizeof(c_float) + 2*(size_t)m*sizeof(c_float) + (2*(size_t)ng+m)*sizeof(int));
         if(work->slack_t == NULL) return 0;
-        work->slack_floor = (int*)(work->slack_t + 4*ng);
+        work->slack_floor = (int*)(work->slack_t + 4*ng+2*m);
         work->slack_group = work->slack_floor + 2*ng;
         memcpy(work->slack_group, groups, (size_t)m*sizeof(int));
         work->n_slack_groups = ng;

@@ -65,8 +65,6 @@ void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float r
     else
         sum = dot_row(Mi+start_col,Mi+start_col,end_col-start_col);
 
-    const int side = daqp_slack_side(work,add_ind);
-    const c_float e_add = side >= 0 ? daqp_slack_coef(work,add_ind) : 0;
     // A nonzero rho marks a free soft slack and contributes to the diagonal
     if(rho != 0){
         sum += rho;
@@ -106,9 +104,9 @@ void daqp_update_LDL_add(DAQPWorkspace *work, const int add_ind, const c_float r
         else
             sum = j < end_k ? dot_row(Mk+j,Mi+j,end_k-j) : 0;
 
-        if(side >= 0 && daqp_slack_side(work,id) == side) sum += e_add*daqp_slack_coef(work,id); // (a shared slack)
         work->L[new_L_start+i] = sum;
     }
+    if(DAQP_HAS_GROUPS(work)) daqp_shared_coupling(work,add_ind,work->L+new_L_start);
     //Forward substitution: l <-- L\(Mk*m)
     daqp_solve_L(work->L, work->L+new_L_start, 0, work->n_active);
 

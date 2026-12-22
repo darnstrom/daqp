@@ -1190,7 +1190,7 @@ int daqp_eq_install(DAQPWorkspace* work){
         }
     }
     d->slack_group = NULL;
-    if(work->slack_group != NULL){
+    if(DAQP_HAS_GROUPS(work)){
         if(eq->group_r == NULL) eq->group_r = malloc((size_t)eq->mr*sizeof(int));
         d->slack_group = eq->group_r;
         for(c = 0; c < eq->mr; c++) d->slack_group[c] = work->slack_group[eq->keep[c]];

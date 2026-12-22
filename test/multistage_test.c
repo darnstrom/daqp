@@ -1525,7 +1525,9 @@ int main(int argc, char** argv){
         if(k%12 == 4 || k%12 == 8) feat |= F_PSD; // (without soft constraints and a free x_0)
         if(k%12 == 2 || k%12 == 10) feat |= F_BIN; // (also)
         if(k%24 == 2 || k%24 == 10) feat |= F_SOFT; // (with binaries)
+#ifdef DAQP_SHARED_SLACK
         if((feat & F_SOFT) && (k/6)%2) feat |= F_GROUP;
+#endif
         if(k%6 == 1 || k%6 == 4) feat |= F_GSPLIT;
         if(k%11 == 6) feat = F_EQ_GAIN; // (alone)
         if(k%8 == 6 && k%3 != 1 && !(feat & F_EQ_GAIN)) feat |= F_SHARED; // (equal dimensions)
