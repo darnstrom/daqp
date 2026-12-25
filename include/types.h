@@ -271,6 +271,7 @@ typedef struct{
     c_float prox_eps;
     void (*prox_center)(void* data); // LDP of the next inner problem around the center
     c_float (*prox_primal)(void* data); // Solution becomes the center; returns its change
+    void (*add_more)(void* data, const c_float min_val); // Add more violated constraints after the most violated one (or NULL)
 }DAQPMOperator;
 
 /*
