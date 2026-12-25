@@ -3,12 +3,34 @@ name: Eigen CI
 on:
   push:
     branches: ["master"]
-    paths-ignore:
-      - "docs/**"
+    paths:
+      - "src/**"
+      - "include/**"
+      - "codegen/**"
+      - "CMakeLists.txt"
+      - "test/**"
+      - "interfaces/daqp-eigen/**"
+      - ".github/workflows/ci_eigen.yml"
+      - "!src/multistage.c"
+      - "!include/multistage.h"
+      - "!test/multistage_test.c"
   pull_request:
     branches: ["master"]
-    paths-ignore:
-      - "docs/**"
+    paths:
+      - "src/**"
+      - "include/**"
+      - "codegen/**"
+      - "CMakeLists.txt"
+      - "test/**"
+      - "interfaces/daqp-eigen/**"
+      - ".github/workflows/ci_eigen.yml"
+      - "!src/multistage.c"
+      - "!include/multistage.h"
+      - "!test/multistage_test.c"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
