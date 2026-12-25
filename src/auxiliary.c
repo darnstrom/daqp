@@ -432,7 +432,7 @@ int daqp_remove_blocking(DAQPWorkspace *work){
             // ping-pong, e.g. for duplicate soft constraints) if the multiplier
             // only falls below w by rounding
             if(!singular && w > 0 && target == w && (work->sense[ind] & DAQP_SLACK_SWITCHED) &&
-                    (lower ? -work->lam[i] : work->lam[i]) == w && w-ystar <= 1e-6*(1+w))
+                    (lower ? -work->lam[i] : work->lam[i]) == w && (fixed ? ystar-w : w-ystar) <= 1e-6*(1+w))
                 continue;
         }
 
@@ -440,7 +440,10 @@ int daqp_remove_blocking(DAQPWorkspace *work){
         p = singular ? ystar : ystar-y;
         alpha_cand = (target-y)/p;
         if(target != 0 && alpha_cand < 0) alpha_cand = 0;
-        if(alpha_cand < alpha){
+        // Slack switches without a step (several multipliers at w, e.g., after
+        // a warm start) are done in order of least index, which cannot cycle
+        if(alpha_cand < alpha || (alpha_cand == 0 && alpha == 0 && target != 0 &&
+                    rm_target != 0 && ind < work->WS[rm_ind])){
             alpha = alpha_cand;
             rm_ind = i;
             rm_target = target;
