@@ -440,10 +440,8 @@ int daqp_remove_blocking(DAQPWorkspace *work){
         p = singular ? ystar : ystar-y;
         alpha_cand = (target-y)/p;
         if(target != 0 && alpha_cand < 0) alpha_cand = 0;
-        // Slack switches without a step (several multipliers at w, e.g., after
-        // a warm start) are done in order of least index, which cannot cycle
-        if(alpha_cand < alpha || (alpha_cand == 0 && alpha == 0 && target != 0 &&
-                    rm_target != 0 && ind < work->WS[rm_ind])){
+        // (Slack switches that tie are done in order of least index to avoid cycling)
+        if(alpha_cand < alpha || (alpha_cand == alpha && target != 0 && ind < work->WS[rm_ind])){
             alpha = alpha_cand;
             rm_ind = i;
             rm_target = target;
