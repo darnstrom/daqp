@@ -75,3 +75,24 @@ jobs:
           pip install ./interfaces/daqp-python
       - name: Run unit tests
         run: python -m pytest interfaces/daqp-python/test/
+
+  # Clang on ARM: close to the compiler and architecture of macOS, without having
+  # to wait for a macOS runner
+  clang:
+    name: ubuntu-24.04-arm (clang)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python interface
+        env:
+          CC: clang
+        run: |
+          clang --version
+          python -m pip install --upgrade pip
+          pip install numpy pytest
+          pip install ./interfaces/daqp-python
+      - name: Run unit tests
+        run: python -m pytest interfaces/daqp-python/test/
