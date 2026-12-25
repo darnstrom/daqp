@@ -360,7 +360,7 @@ cdef class Model:
         nh = np.size(break_points)
 
         # ---- store persistent typed memoryviews ----
-        self._H            = np.ascontiguousarray(np.asarray(H), dtype=np.double)
+        self._H            = None if H is None else np.ascontiguousarray(np.asarray(H), dtype=np.double)
         self._f            = np.ascontiguousarray(np.asarray(f), dtype=np.double)
         self._A            = np.ascontiguousarray(np.asarray(A), dtype=np.double)
         self._bupper       = np.ascontiguousarray(np.asarray(bupper), dtype=np.double)
