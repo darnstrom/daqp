@@ -269,9 +269,10 @@ int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem *qp, const int init_mask){
         alloc_R = 1;
         update_mask |= DAQP_UPDATE_Rinv;
     }
-    // Only allocate v if f is not NULL (QP linear term or LP objective).
+    // v is needed for a linear term, which an update can introduce if there is a Hessian
+    // (and which a singular Hessian gets from the proximal terms)
+    if(qp->H!=NULL || qp->f!=NULL) alloc_v = 1;
     if(qp->f!=NULL){
-        alloc_v = 1;
         update_mask |= DAQP_UPDATE_v;
     }
 
@@ -292,14 +293,6 @@ int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem *qp, const int init_mask){
         free_daqp_ldp(work);
         return error_flag;
     }
-
-    /*
-     * A singular quadratic needs v for the proximal linear term even when
-     * the original problem has no f. Allocate it only after factorization
-     * has identified that need, keeping the positive-definite path unchanged.
-     */
-    if(work->n_prox > 0 && work->v == NULL && qp->H != NULL)
-        work->v = calloc(work->n, sizeof(c_float));
 
     return 1;
 }
@@ -472,7 +465,7 @@ void allocate_daqp_ldp(DAQPWorkspace *work, int n, int m, int ms, int alloc_R, i
     // Allocate memory for Rinv
     work->Rinv = (alloc_R == 1) ? malloc(((n+1)*n/2)*sizeof(c_float)) : NULL;
     // Allocate memory for v
-    work->v = (alloc_v == 1) ? malloc(n*sizeof(c_float)) :  NULL;
+    work->v = (alloc_v == 1) ? calloc(n,sizeof(c_float)) :  NULL; // (zero if f is NULL)
 
 }
 

@@ -500,7 +500,7 @@ static void eq_allocate_reduced_ldp(DAQPEqElim* eq, const int nb){
     d->Mu = malloc(mr*sizeof(c_float));
     d->sense = malloc(mr*sizeof(int));
     d->Rinv = (eq->qp.H != NULL) ? malloc(((size_t)nz*(nz+1)/2)*sizeof(c_float)) : NULL;
-    d->v = (eq->qp.f != NULL) ? malloc(nz*sizeof(c_float)) : NULL;
+    d->v = (eq->qp.H != NULL || eq->qp.f != NULL) ? calloc(nz,sizeof(c_float)) : NULL;
     d->bin_ids = (nb > 0) ? malloc(nb*sizeof(int)) : NULL;
 }
 
@@ -1273,10 +1273,6 @@ int daqp_eq_update(DAQPWorkspace* work, DAQPProblem* qp, int mask,
         work->state |= DAQP_UPDATE_Rinv+DAQP_UPDATE_M+DAQP_UPDATE_v+DAQP_UPDATE_d;
         return DAQP_EQ_NOT_REDUCED;
     }
-    // A singular reduced Hessian needs v for the proximal linear term (as in
-    // setup_daqp_ldp)
-    if(flag >= 0 && work->n_prox > 0 && work->v == NULL && work->qp->H != NULL)
-        work->v = calloc(work->n,sizeof(c_float));
     if(work->bnb != NULL){
         for(c = 0, nb = 0; c < work->m; c++)
             if(work->sense[c] & DAQP_BINARY) work->bnb->bin_ids[nb++] = c;

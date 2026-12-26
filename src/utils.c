@@ -174,11 +174,6 @@ static int daqp_update_ldp_core(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     // Add qp to workspace
     work->qp = qp;
 
-    // H and f cannot be introduced in a workspace that was set up without them
-    if((mask&DAQP_UPDATE_Rinv && qp->H != NULL && work->Rinv == NULL && work->RinvD == NULL) ||
-            (mask&DAQP_UPDATE_v && qp->f != NULL && work->v == NULL))
-        return DAQP_EXIT_UNSUPPORTED;
-
     // Update dimensions of problem
     work->n = qp->n;
     work->m = qp->m;
@@ -338,6 +333,17 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     const int was_reduced = DAQP_IS_REDUCED(work);
     daqp_eq_restore(work);
     work->qp = qp;
+    // The type of problem (feasibility/LP/QP) is fixed at setup, where Rinv and v are allocated
+    i = mask | (work->state & DAQP_STATE_PENDING);
+    if((i&DAQP_UPDATE_Rinv && qp->H != NULL && work->Rinv == NULL && work->RinvD == NULL) ||
+            (i&DAQP_UPDATE_v && qp->f != NULL && work->v == NULL)){
+        if(was_reduced){ // The LDP of qp has not been formed
+            daqp_eq_deactivate(work);
+            mask |= DAQP_UPDATE_Rinv+DAQP_UPDATE_M+DAQP_UPDATE_v+DAQP_UPDATE_d;
+        }
+        work->state |= mask & DAQP_STATE_PENDING;
+        return DAQP_EXIT_UNSUPPORTED;
+    }
     // The constraint states are indexed by qp, also while its equality
     // constraints are eliminated
     if(mask&DAQP_UPDATE_sense && qp->sense != work->sense){
