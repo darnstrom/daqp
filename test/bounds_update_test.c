@@ -76,7 +76,63 @@ static int check_bound_update(c_float h11){
     return failed;
 }
 
+// H and f cannot be introduced by an update if the workspace was set up without them
+static int check_null_update(int mask, c_float *H0, c_float *f0, c_float *H, c_float *f){
+    c_float A[] = {1, 1};
+    c_float bu[] = {1, 1, 1.5};
+    c_float bl[] = {-1, -1, -1.5};
+    int sense[] = {0, 0, 0};
+    DAQPProblem qp = {2, 3, 2, H0, f0, A, bu, bl, sense, NULL, 0, 0};
+    DAQPWorkspace work = {0};
+    c_float x[2], lam[3];
+    DAQPResult res = {0};
+    res.x = x;
+    res.lam = lam;
+    int failed = 0;
+
+    int flag = setup_daqp(&qp, &work, NULL);
+    if(flag < 0){
+        printf("Setup with NULL data failed with exit flag %d\n", flag);
+        return 1;
+    }
+    daqp_solve(&res, &work);
+    if(res.exitflag != DAQP_EXIT_OPTIMAL){
+        printf("Solve with NULL data failed with exit flag %d\n", res.exitflag);
+        failed = 1;
+    }
+
+    // The old problem should not be solved after the refused update
+    qp.H = H;
+    qp.f = f;
+    flag = daqp_update_ldp(mask, &work, &qp);
+    daqp_solve(&res, &work);
+    if(flag != DAQP_EXIT_UNSUPPORTED || res.exitflag != DAQP_EXIT_UNSUPPORTED){
+        printf("Expected an unsupported update and solve, got update %d and solve %d\n", flag, res.exitflag);
+        failed = 1;
+    }
+
+    // The workspace is still usable for the problem it was set up for
+    qp.H = H0;
+    qp.f = f0;
+    flag = daqp_update_ldp(mask, &work, &qp);
+    daqp_solve(&res, &work);
+    if(flag < 0 || res.exitflag != DAQP_EXIT_OPTIMAL){
+        printf("Expected an optimal solve after restoring the data, got update %d and solve %d\n",
+                flag, res.exitflag);
+        failed = 1;
+    }
+    free_daqp_workspace(&work);
+    free_daqp_ldp(&work);
+    return failed;
+}
+
 int main(void){
+    c_float H[] = {2, 0.5, 0.5, 1};
+    c_float f[] = {-1, 1};
     int failed = check_bound_update(1);
-    return check_bound_update(0) || failed;
+    failed |= check_bound_update(0);
+    failed |= check_null_update(DAQP_UPDATE_Rinv, NULL, f, H, f); // LP -> QP (#307)
+    failed |= check_null_update(DAQP_UPDATE_v, H, NULL, H, f); // (#308)
+    failed |= check_null_update(DAQP_UPDATE_v, NULL, NULL, NULL, f);
+    return failed;
 }

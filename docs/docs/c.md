@@ -83,6 +83,8 @@ if (result.exitflag >= 0)
 
 Check the return value from `daqp_update_ldp` before solving. A negative value reports an update error, such as `DAQP_EXIT_INFEASIBLE` for contradictory bounds. Correct the input and update the workspace before attempting another solve.
 
+To update `H` or `f` later, provide them at setup (`f` can be zero). Introducing them in a workspace that was set up with `NULL` gives `DAQP_EXIT_UNSUPPORTED`.
+
 If `H` or `A` changes, its transformed working-set factorization must be
 rebuilt. To reuse the complete state from the preceding solve (i.e., for warm starting), point the problem at the workspace sense before updating:
 

@@ -174,6 +174,11 @@ static int daqp_update_ldp_core(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     // Add qp to workspace
     work->qp = qp;
 
+    // H and f cannot be introduced in a workspace that was set up without them
+    if((mask&DAQP_UPDATE_Rinv && qp->H != NULL && work->Rinv == NULL && work->RinvD == NULL) ||
+            (mask&DAQP_UPDATE_v && qp->f != NULL && work->v == NULL))
+        return DAQP_EXIT_UNSUPPORTED;
+
     // Update dimensions of problem
     work->n = qp->n;
     work->m = qp->m;
