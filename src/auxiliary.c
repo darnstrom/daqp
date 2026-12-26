@@ -371,7 +371,7 @@ void daqp_compute_Mu(DAQPWorkspace *work){
 // Lower bound sum rho*p_i^2 (free soft slacks) on the dual curvature along the
 // singular direction p = lam_star; zero if the slacks only carry rounding
 static c_float daqp_soft_curvature(DAQPWorkspace *work){
-    int i;
+    int i, max_rank = work->n;
     c_float c = 0, ps = 0, pp = 0;
     for(i = 0; i <= work->sing_ind; i++){
         const int id = work->WS[i];
@@ -380,8 +380,10 @@ static c_float daqp_soft_curvature(DAQPWorkspace *work){
         if(DAQP_IS_SOFT(id) && DAQP_IS_SLACK_FREE(id)){
             c += daqp_soft_rho(work,id)*p2;
             ps += p2;
+            max_rank++;
         }
     }
+    if(work->sing_ind >= max_rank) return 0; // (the other rows are dependent, whatever the rounding)
     return ps > DAQP_SOFT_CURV_TOL*pp ? c : 0;
 }
 
