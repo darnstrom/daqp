@@ -794,6 +794,23 @@ class TestSemiProximal(unittest.TestCase):
                     np.testing.assert_allclose(x, np.r_[np.zeros(neq), np.ones(n-neq)], atol=1e-8)
                     self.assertAlmostEqual(value, -36.0)
 
+    def test_solve_with_strided_inputs(self):
+        def column(a):
+            # every second element of a larger array
+            return np.repeat(a, 2)[::2]
+
+        H = np.diag([1.0, 4.0])
+        f = np.array([-1.0, -2.0])
+        A = np.array([[1.0, 1.0]])
+        bu = np.array([10.0, 10.0, 0.5])
+        bl = np.array([-10.0, -10.0, -10.0])
+        sense = np.zeros(3, dtype=np.intc)
+        H_view = np.kron(H, np.ones((2, 2)))[::2, ::2]
+        x, _, exitflag, _ = daqp.solve(H_view, column(f), A, column(bu),
+                                       column(bl), column(sense))
+        self.assertEqual(exitflag, 1)
+        np.testing.assert_allclose(x, [0.2, 0.3], atol=1e-8)
+
 
 if __name__ == '__main__':
     unittest.main()
