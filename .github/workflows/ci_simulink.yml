@@ -3,14 +3,32 @@ on:
   pull_request:
     branches:
       - master
-    paths-ignore:
-      - "docs/**"
+    paths:
+      - "src/**"
+      - "include/**"
+      - "codegen/**"
+      - "CMakeLists.txt"
+      - "interfaces/daqp-simulink/**"
+      - ".github/workflows/ci_simulink.yml"
+      - "!src/multistage.c"
+      - "!include/multistage.h"
   push:
     branches:
       - master
-    tags: "*"
-    paths-ignore:
-      - "docs/**"
+    paths:
+      - "src/**"
+      - "include/**"
+      - "codegen/**"
+      - "CMakeLists.txt"
+      - "interfaces/daqp-simulink/**"
+      - ".github/workflows/ci_simulink.yml"
+      - "!src/multistage.c"
+      - "!include/multistage.h"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   core:
     name: Test S-function logic (C, sanitizers)
