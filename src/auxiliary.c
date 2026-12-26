@@ -430,9 +430,11 @@ int daqp_remove_blocking(DAQPWorkspace *work){
             else if(!fixed && DAQP_IS_LINEAR(ind)) continue; // (released in daqp_add_infeasible)
             // Switching back at w without a primal step is rounding (avoids
             // ping-pong, e.g. for duplicate soft constraints) if the multiplier
-            // only falls below w by rounding
+            // only passes w by rounding, or if its slack was just released (last in WS)
             if(!singular && w > 0 && target == w && (work->sense[ind] & DAQP_SLACK_SWITCHED) &&
-                    (lower ? -work->lam[i] : work->lam[i]) == w && (fixed ? ystar-w : w-ystar) <= 1e-6*(1+w))
+                    (lower ? -work->lam[i] : work->lam[i]) == w &&
+                    ((!fixed && i == work->n_active-1) ||
+                     (fixed ? ystar-w : w-ystar) <= 1e-6*(1+w)))
                 continue;
         }
 
