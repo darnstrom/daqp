@@ -128,6 +128,22 @@ static int check_f_update(int eq_reduction, c_float eps_prox){
     return failed;
 }
 
+// An asymmetric AVI without f, from setup or after removing it, with x0 + x1 <= -1
+static int check_avi_f_update(void){
+    c_float H[] = {2, 1, -1, 2}, f[] = {-3, 1}, A[] = {1, 1};
+    c_float bu[] = {5, 5, -1}, bl[] = {-5, -5, -DAQP_INF};
+    DAQPProblem qp = {2, 3, 2, H, NULL, A, bu, bl, NULL, NULL, 0, 1};
+    DAQPWorkspace work = {0};
+    int failed = check_solve(&work, setup_daqp(&qp, &work, NULL), 1, -0.25, -0.75);
+    qp.f = f;
+    failed |= check_solve(&work, daqp_update_ldp(DAQP_UPDATE_v, &work, &qp), 1, 0.75, -1.75);
+    qp.f = NULL;
+    failed |= check_solve(&work, daqp_update_ldp(DAQP_UPDATE_v, &work, &qp), 1, -0.25, -0.75);
+    free_daqp_workspace(&work);
+    free_daqp_ldp(&work);
+    return failed;
+}
+
 // Changes marked in a refused update should not be lost in the next update
 static int check_refused_update(int eq_reduction){
     c_float H[] = {1, 0, 0, 1}, f0[] = {0, 0}, f[] = {-1, 1};
@@ -168,6 +184,7 @@ int main(void){
     failed |= check_type_change(DAQP_UPDATE_v, NULL, f, NULL, NULL);
     failed |= check_f_update(-1, DAQP_DEFAULT_EPS_PROX);
     failed |= check_f_update(1, DAQP_DEFAULT_EPS_PROX);
+    failed |= check_avi_f_update();
     failed |= check_refused_update(-1);
     failed |= check_refused_update(1);
     // Proximal iterations also for a nonsingular Hessian

@@ -164,7 +164,7 @@ int daqp_solve_avi(DAQPWorkspace *work) {
                 sum2 += avi->Hs_rho[disp++]*avi->x[j];
             }
             avi->Hx[i] = sum;
-            avi->xtemp[i] = sum + work->qp->f[i] - sum2;
+            avi->xtemp[i] = sum + (work->qp->f != NULL ? work->qp->f[i] : 0) - sum2;
         }
 
         // Update linear term
@@ -417,12 +417,13 @@ void daqp_solve_avi_kkt(DAQPWorkspace* work) {
     if(eps > 0){
         for (i = 0; i < n; i++){
             avi->Hx[i] = x[i];
-            avi->xtemp[i] = work->qp->f[i] - eps*x[i];
+            avi->xtemp[i] = (work->qp->f != NULL ? work->qp->f[i] : 0) - eps*x[i];
         }
         daqp_lu_solve(avi->LU_H, avi->P_H, avi->xtemp, temp, n);
     }
     else if(!avi->Hinv_f_valid){
-        daqp_lu_solve(avi->LU_H, avi->P_H, work->qp->f, temp, n);
+        if(work->qp->f != NULL) daqp_lu_solve(avi->LU_H, avi->P_H, work->qp->f, temp, n);
+        else for(i = 0; i < n; i++) temp[i] = 0;
         avi->Hinv_f_valid = 1;
     }
 
