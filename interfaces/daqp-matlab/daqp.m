@@ -209,8 +209,7 @@ classdef daqp< handle
         end
         function exitflag = update(this,H,f,A,bupper,blower,sense)
             if(~isempty(H) && isempty(this.H)) % LP -> QP requires a new setup
-                exitflag = -8; % DAQP_EXIT_UNSUPPORTED
-                return;
+                error('daqp:unsupported','H cannot be introduced by update. Call setup instead.');
             end
             update_mask = int32(0);
             if(size(H,1)==this.n && size(H,2) == this.n)

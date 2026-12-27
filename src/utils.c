@@ -384,7 +384,10 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
 // see daqp_update_ldp_core), which reports its exit flag if it fails again
 int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     const int flag = update_ldp_qp(mask,work,qp);
-    if(flag < 0) work->state |= DAQP_STATE_UPDATE_FAILED;
+    if(flag < 0){
+        work->state |= DAQP_STATE_UPDATE_FAILED;
+        work->state &= ~DAQP_STATE_SOLVED; // The solution is for the previous problem
+    }
     else work->state &= ~DAQP_STATE_UPDATE_FAILED;
     return flag;
 }
