@@ -500,7 +500,7 @@ static void eq_allocate_reduced_ldp(DAQPEqElim* eq, const int nb){
     d->Mu = malloc(mr*sizeof(c_float));
     d->sense = malloc(mr*sizeof(int));
     d->Rinv = (eq->qp.H != NULL) ? malloc(((size_t)nz*(nz+1)/2)*sizeof(c_float)) : NULL;
-    d->v = (eq->qp.H != NULL || eq->qp.f != NULL) ? calloc(nz,sizeof(c_float)) : NULL;
+    d->v = (eq->qp.f != NULL) ? malloc(nz*sizeof(c_float)) : NULL;
     d->bin_ids = (nb > 0) ? malloc(nb*sizeof(int)) : NULL;
 }
 

@@ -269,12 +269,9 @@ int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem *qp, const int init_mask){
         alloc_R = 1;
         update_mask |= DAQP_UPDATE_Rinv;
     }
-    // v is needed for a linear term, which an update can introduce if there is a Hessian
-    // (and which a singular Hessian gets from the proximal terms)
+    // With a Hessian, a linear term can also come from an update or proximal terms
     if(qp->H!=NULL || qp->f!=NULL) alloc_v = 1;
-    if(qp->f!=NULL){
-        update_mask |= DAQP_UPDATE_v;
-    }
+    if(qp->f!=NULL) update_mask |= DAQP_UPDATE_v;
 
     // For LPs (no Hessian), mark all directions as needing proximal regularisation.
     // This lets daqp_solve dispatch to daqp_prox based on n_prox rather than eps_prox.
@@ -465,7 +462,7 @@ void allocate_daqp_ldp(DAQPWorkspace *work, int n, int m, int ms, int alloc_R, i
     // Allocate memory for Rinv
     work->Rinv = (alloc_R == 1) ? malloc(((n+1)*n/2)*sizeof(c_float)) : NULL;
     // Allocate memory for v
-    work->v = (alloc_v == 1) ? calloc(n,sizeof(c_float)) :  NULL; // (zero if f is NULL)
+    work->v = (alloc_v == 1) ? malloc(n*sizeof(c_float)) :  NULL;
 
 }
 

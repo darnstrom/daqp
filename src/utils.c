@@ -341,8 +341,8 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     }
     // The type of problem (feasibility/LP/QP) is fixed at setup, where Rinv and v are allocated
     i = mask | (work->state & DAQP_STATE_PENDING);
-    if((i&DAQP_UPDATE_Rinv && qp->H != NULL && work->Rinv == NULL && work->RinvD == NULL) ||
-            (i&DAQP_UPDATE_v && qp->f != NULL && work->v == NULL)){
+    if((i&DAQP_UPDATE_Rinv && (qp->H != NULL) != (work->Rinv != NULL || work->RinvD != NULL)) ||
+            (i&DAQP_UPDATE_v && (qp->f != NULL ? work->v == NULL : qp->H == NULL && work->v != NULL))){
         work->state |= mask & DAQP_STATE_PENDING; // Also refuse the next solve
         return DAQP_EXIT_UNSUPPORTED;
     }
@@ -380,10 +380,7 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
 // see daqp_update_ldp_core), which reports its exit flag if it fails again
 int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     const int flag = update_ldp_qp(mask,work,qp);
-    if(flag < 0){
-        work->state |= DAQP_STATE_UPDATE_FAILED;
-        work->state &= ~DAQP_STATE_SOLVED; // The solution is for the previous problem
-    }
+    if(flag < 0) work->state = (work->state & ~DAQP_STATE_SOLVED) | DAQP_STATE_UPDATE_FAILED;
     else work->state &= ~DAQP_STATE_UPDATE_FAILED;
     return flag;
 }
