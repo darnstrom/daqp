@@ -104,7 +104,7 @@ static int check_type_change(int mask, c_float *H0, c_float *f0, c_float *H, c_f
 }
 
 // Introduce and remove f, with x0 + x1 = 1
-static int check_f_update(int eq_reduction){
+static int check_f_update(int eq_reduction, c_float eps_prox){
     c_float H[] = {1, 0, 0, 1}, Hsing[] = {1, 0, 0, 0}, f[] = {-1, 1}, A[] = {1, 1};
     c_float bu[] = {5, 5, 1}, bl[] = {-5, -5, 1};
     int sense[] = {0, 0, DAQP_ACTIVE+DAQP_IMMUTABLE};
@@ -112,6 +112,7 @@ static int check_f_update(int eq_reduction){
     DAQPWorkspace work = {0};
     allocate_daqp_settings(&work);
     work.settings->eq_reduction = eq_reduction;
+    work.settings->eps_prox = eps_prox;
     int failed = check_solve(&work, setup_daqp(&qp, &work, NULL), 1, 0.5, 0.5);
     qp.f = f;
     failed |= check_solve(&work, daqp_update_ldp(DAQP_UPDATE_v, &work, &qp), 1, 1.5, -0.5);
@@ -135,7 +136,10 @@ int main(void){
     failed |= check_type_change(DAQP_UPDATE_Rinv, H, f, NULL, f);
     failed |= check_type_change(DAQP_UPDATE_v, NULL, NULL, NULL, f);
     failed |= check_type_change(DAQP_UPDATE_v, NULL, f, NULL, NULL);
-    failed |= check_f_update(-1);
-    failed |= check_f_update(1);
+    failed |= check_f_update(-1, DAQP_DEFAULT_EPS_PROX);
+    failed |= check_f_update(1, DAQP_DEFAULT_EPS_PROX);
+    // Proximal iterations also for a nonsingular Hessian
+    failed |= check_f_update(-1, 1e-4);
+    failed |= check_f_update(1, 1e-4);
     return failed;
 }
