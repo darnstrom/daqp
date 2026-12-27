@@ -340,9 +340,9 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
         else for(i = 0; i < qp->m; i++) work->sense[i] = qp->sense[i];
     }
     // The type of problem (feasibility/LP/QP) is fixed at setup, where Rinv and v are allocated
-    i = mask | (work->state & DAQP_STATE_PENDING);
-    if((i&DAQP_UPDATE_Rinv && (qp->H != NULL) != (work->Rinv != NULL || work->RinvD != NULL)) ||
-            (i&DAQP_UPDATE_v && (qp->f != NULL ? work->v == NULL : qp->H == NULL && work->v != NULL))){
+    mask |= work->state & DAQP_STATE_PENDING; // Include what a failed update left out
+    if((mask&DAQP_UPDATE_Rinv && (qp->H != NULL) != (work->Rinv != NULL || work->RinvD != NULL)) ||
+            (mask&DAQP_UPDATE_v && (qp->f != NULL ? work->v == NULL : qp->H == NULL && work->v != NULL))){
         work->state |= mask & DAQP_STATE_PENDING; // Also refuse the next solve
         return DAQP_EXIT_UNSUPPORTED;
     }
@@ -359,6 +359,7 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
             work->ms = qp->ms;
             work->qp = qp; // As below (the equality constraints are the same in pq)
             DAQP_SET_PRESOLVED(work,pq != qp);
+            if(flag >= 0) work->state &= ~DAQP_STATE_PENDING; // Included in the reduced problem
             return DAQP_PRESOLVED_FLAG(flag,pq != qp);
         }
     }

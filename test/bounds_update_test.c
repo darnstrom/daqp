@@ -128,6 +128,36 @@ static int check_f_update(int eq_reduction, c_float eps_prox){
     return failed;
 }
 
+// Changes marked in a refused update should not be lost in the next update
+static int check_refused_update(int eq_reduction){
+    c_float H[] = {1, 0, 0, 1}, f0[] = {0, 0}, f[] = {-1, 1};
+    c_float A0[] = {1, 1}, A[] = {1, 3};
+    c_float bu[] = {5, 5, 0}, bl[] = {-5, -5, 0};
+    int sense[] = {0, 0, DAQP_ACTIVE+DAQP_IMMUTABLE};
+    DAQPProblem qp = {2, 3, 2, H, f0, A0, bu, bl, sense, NULL, 0, 0};
+    DAQPWorkspace work = {0};
+    allocate_daqp_settings(&work);
+    work.settings->eq_reduction = eq_reduction;
+    int failed = check_solve(&work, setup_daqp(&qp, &work, NULL), 1, 0, 0);
+    // (the response to f is reused after this, since the right-hand side is zero)
+    failed |= check_solve(&work, daqp_update_ldp(DAQP_UPDATE_d, &work, &qp), 1, 0, 0);
+    qp.H = NULL;
+    qp.f = f;
+    failed |= check_solve(&work, daqp_update_ldp(DAQP_UPDATE_Rinv+DAQP_UPDATE_v, &work, &qp),
+            DAQP_EXIT_UNSUPPORTED, 0, 0);
+    qp.H = H;
+    failed |= check_solve(&work, daqp_update_ldp(DAQP_UPDATE_d, &work, &qp), 1, 1, -1);
+    qp.H = NULL;
+    qp.A = A;
+    failed |= check_solve(&work, daqp_update_ldp(DAQP_UPDATE_Rinv+DAQP_UPDATE_M, &work, &qp),
+            DAQP_EXIT_UNSUPPORTED, 0, 0);
+    qp.H = H;
+    failed |= check_solve(&work, daqp_update_ldp(DAQP_UPDATE_d, &work, &qp), 1, 1.2, -0.4);
+    free_daqp_workspace(&work);
+    free_daqp_ldp(&work);
+    return failed;
+}
+
 int main(void){
     c_float H[] = {1, 0, 0, 1}, f[] = {-1, 1};
     int failed = check_bound_update(1);
@@ -138,6 +168,8 @@ int main(void){
     failed |= check_type_change(DAQP_UPDATE_v, NULL, f, NULL, NULL);
     failed |= check_f_update(-1, DAQP_DEFAULT_EPS_PROX);
     failed |= check_f_update(1, DAQP_DEFAULT_EPS_PROX);
+    failed |= check_refused_update(-1);
+    failed |= check_refused_update(1);
     // Proximal iterations also for a nonsingular Hessian
     failed |= check_f_update(-1, 1e-4);
     failed |= check_f_update(1, 1e-4);
