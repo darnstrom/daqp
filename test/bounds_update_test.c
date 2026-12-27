@@ -128,6 +128,20 @@ static int check_f_update(int eq_reduction, c_float eps_prox){
     return failed;
 }
 
+// Removing f without DAQP_UPDATE_v keeps the old f, also when forming d (-1 <= x0 + x1 <= 1)
+static int check_unmarked_f_removal(void){
+    c_float H[] = {1, 0, 0, 1}, f[] = {-3, -3}, A[] = {1, 1};
+    c_float bu[] = {5, 5, 1}, bl[] = {-5, -5, -1};
+    DAQPProblem qp = {2, 3, 2, H, f, A, bu, bl, NULL, NULL, 0, 0};
+    DAQPWorkspace work = {0};
+    int failed = check_solve(&work, setup_daqp(&qp, &work, NULL), 1, 0.5, 0.5);
+    qp.f = NULL;
+    failed |= check_solve(&work, daqp_update_ldp(DAQP_UPDATE_d, &work, &qp), 1, 0.5, 0.5);
+    free_daqp_workspace(&work);
+    free_daqp_ldp(&work);
+    return failed;
+}
+
 // An asymmetric AVI without f, from setup or after removing it, with x0 + x1 <= -1
 static int check_avi_f_update(void){
     c_float H[] = {2, 1, -1, 2}, f[] = {-3, 1}, A[] = {1, 1};
@@ -184,6 +198,7 @@ int main(void){
     failed |= check_type_change(DAQP_UPDATE_v, NULL, f, NULL, NULL);
     failed |= check_f_update(-1, DAQP_DEFAULT_EPS_PROX);
     failed |= check_f_update(1, DAQP_DEFAULT_EPS_PROX);
+    failed |= check_unmarked_f_removal();
     failed |= check_avi_f_update();
     failed |= check_refused_update(-1);
     failed |= check_refused_update(1);

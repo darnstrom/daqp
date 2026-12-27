@@ -763,9 +763,10 @@ int daqp_update_d(DAQPWorkspace *work, const c_float *bupper, const c_float *blo
         }
     }
 
-    // No linear term (without f, only proximal and AVI iterations form a nonzero v)
-    if(work->v == NULL || (work->qp->f == NULL && work->n_prox == 0 && work->avi == NULL))
-        return do_activate;
+    // No linear term (checks v rather than qp->f, since v is what the solution is recovered with)
+    if(work->v == NULL) return do_activate;
+    for(i = 0; i < n && work->v[i] == 0; i++);
+    if(i == n) return do_activate;
     // Simple bounds
     if(work->Rinv !=NULL){
         for(i = 0,disp=0;i<work->ms;i++){
