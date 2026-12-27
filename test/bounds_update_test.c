@@ -171,6 +171,60 @@ static int check_introduced_f(c_float *H, c_float *f, int type){
     return failed;
 }
 
+// Solve the problem in work and compare with the expected solution
+static int check_solution(DAQPWorkspace *work, int flag, c_float x0, c_float x1){
+    c_float x[2], lam[4];
+    DAQPResult res = {0};
+    res.x = x;
+    res.lam = lam;
+    daqp_solve(&res, work);
+    if(flag >= 0 && res.exitflag == DAQP_EXIT_OPTIMAL && fabs(x[0]-x0) < 1e-6 && fabs(x[1]-x1) < 1e-6)
+        return 0;
+    printf("Update %d, solve %d, x = (%g, %g), expected (%g, %g)\n", flag, res.exitflag, x[0], x[1], x0, x1);
+    return 1;
+}
+
+// The previous linear term (or proximal term) should not remain when f is NULL
+static int check_removed_f(int eq_reduction){
+    c_float H[] = {1, 0, 0, 1}, Hsing[] = {1, 0, 0, 0}, f[] = {-1, 1}, A[] = {1, 1};
+    c_float bu[] = {5, 5, 1}, bl[] = {-5, -5, 1};
+    int sense[] = {0, 0, DAQP_ACTIVE+DAQP_IMMUTABLE};
+    DAQPProblem qp = {2, 3, 2, H, f, A, bu, bl, sense, NULL, 0, 0};
+    DAQPWorkspace work = {0};
+    allocate_daqp_settings(&work);
+    work.settings->eq_reduction = eq_reduction;
+    int failed = check_solution(&work, setup_daqp(&qp, &work, NULL), 1.5, -0.5);
+    qp.f = NULL;
+    failed |= check_solution(&work, daqp_update_ldp(DAQP_UPDATE_v, &work, &qp), 0.5, 0.5);
+    qp.H = Hsing;
+    failed |= check_solution(&work, daqp_update_ldp(DAQP_UPDATE_Rinv, &work, &qp), 0, 1);
+    qp.H = H;
+    failed |= check_solution(&work, daqp_update_ldp(DAQP_UPDATE_Rinv, &work, &qp), 0.5, 0.5);
+    free_daqp_workspace(&work);
+    free_daqp_ldp(&work);
+    return failed;
+}
+
+// A change of sense in a refused update should not be lost
+static int check_refused_sense(int eq_reduction){
+    c_float H[] = {1, 0, 0, 1}, f[] = {-1, 1}, A[] = {1, 1, 1, 0};
+    c_float bu[] = {5, 5, 1, 0.75}, bl[] = {-5, -5, 1, -5};
+    int sense[] = {0, 0, DAQP_ACTIVE+DAQP_IMMUTABLE, 0};
+    DAQPProblem qp = {2, 4, 2, NULL, f, A, bu, bl, sense, NULL, 0, 0};
+    DAQPWorkspace work = {0};
+    allocate_daqp_settings(&work);
+    work.settings->eq_reduction = eq_reduction;
+    int failed = check_solution(&work, setup_daqp(&qp, &work, NULL), 0.75, 0.25);
+    qp.H = H;
+    sense[3] = DAQP_IMMUTABLE; // Disable the last constraint
+    failed |= daqp_update_ldp(DAQP_UPDATE_Rinv+DAQP_UPDATE_sense, &work, &qp) != DAQP_EXIT_UNSUPPORTED;
+    qp.H = NULL;
+    failed |= check_solution(&work, daqp_update_ldp(DAQP_UPDATE_Rinv, &work, &qp), 5, -4);
+    free_daqp_workspace(&work);
+    free_daqp_ldp(&work);
+    return failed;
+}
+
 int main(void){
     c_float Hns[] = {2, 1, -1, 2};
     c_float H[] = {2, 0.5, 0.5, 1};
@@ -181,5 +235,9 @@ int main(void){
     failed |= check_introduced_f(H, f, 0); // (#308)
     failed |= check_introduced_f(Hns, f, 1); // Nonsymmetric AVI
     failed |= check_null_update(DAQP_UPDATE_v, NULL, NULL, NULL, f);
+    for(int eq_reduction = -1; eq_reduction <= 1; eq_reduction += 2){
+        failed |= check_removed_f(eq_reduction);
+        failed |= check_refused_sense(eq_reduction);
+    }
     return failed;
 }

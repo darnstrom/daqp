@@ -333,6 +333,12 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     const int was_reduced = DAQP_IS_REDUCED(work);
     daqp_eq_restore(work);
     work->qp = qp;
+    // The constraint states are indexed by qp, also while its equality
+    // constraints are eliminated
+    if(mask&DAQP_UPDATE_sense && qp->sense != work->sense){
+        if(qp->sense == NULL) for(i = 0; i < qp->m; i++) work->sense[i] = 0;
+        else for(i = 0; i < qp->m; i++) work->sense[i] = qp->sense[i];
+    }
     // The type of problem (feasibility/LP/QP) is fixed at setup, where Rinv and v are allocated
     i = mask | (work->state & DAQP_STATE_PENDING);
     if((i&DAQP_UPDATE_Rinv && qp->H != NULL && work->Rinv == NULL && work->RinvD == NULL) ||
@@ -343,12 +349,6 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
         }
         work->state |= mask & DAQP_STATE_PENDING;
         return DAQP_EXIT_UNSUPPORTED;
-    }
-    // The constraint states are indexed by qp, also while its equality
-    // constraints are eliminated
-    if(mask&DAQP_UPDATE_sense && qp->sense != work->sense){
-        if(qp->sense == NULL) for(i = 0; i < qp->m; i++) work->sense[i] = 0;
-        else for(i = 0; i < qp->m; i++) work->sense[i] = qp->sense[i];
     }
     // A mixed-integer problem is presolved into a copy that the LDP (and the elimination
     // of its equalities) is formed from (all of it, since the tightenings depend on all
@@ -695,8 +695,10 @@ int daqp_update_M(DAQPWorkspace *work, const c_float *A){
 }
 
 void daqp_update_v(const c_float *f, DAQPWorkspace *work){
-    if(work->v == NULL || f == NULL) return;
-    daqp_form_v(work,f,work->v);
+    int i;
+    if(work->v == NULL) return;
+    if(f == NULL) for(i = 0; i < work->n; i++) work->v[i] = 0;
+    else daqp_form_v(work,f,work->v);
 }
 
 // v <-- R'\f (Rinv inverted)
