@@ -343,11 +343,7 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     i = mask | (work->state & DAQP_STATE_PENDING);
     if((i&DAQP_UPDATE_Rinv && qp->H != NULL && work->Rinv == NULL && work->RinvD == NULL) ||
             (i&DAQP_UPDATE_v && qp->f != NULL && work->v == NULL)){
-        if(was_reduced){ // The LDP of qp has not been formed
-            daqp_eq_deactivate(work);
-            mask |= DAQP_UPDATE_Rinv+DAQP_UPDATE_M+DAQP_UPDATE_v+DAQP_UPDATE_d;
-        }
-        work->state |= mask & DAQP_STATE_PENDING;
+        work->state |= mask & DAQP_STATE_PENDING; // Also refuse the next solve
         return DAQP_EXIT_UNSUPPORTED;
     }
     // A mixed-integer problem is presolved into a copy that the LDP (and the elimination

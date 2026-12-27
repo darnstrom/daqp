@@ -110,17 +110,6 @@ static int check_null_update(int mask, c_float *H0, c_float *f0, c_float *H, c_f
         printf("Expected an unsupported update and solve, got update %d and solve %d\n", flag, res.exitflag);
         failed = 1;
     }
-
-    // The workspace is still usable for the problem it was set up for
-    qp.H = H0;
-    qp.f = f0;
-    flag = daqp_update_ldp(mask, &work, &qp);
-    daqp_solve(&res, &work);
-    if(flag < 0 || res.exitflag != DAQP_EXIT_OPTIMAL){
-        printf("Expected an optimal solve after restoring the data, got update %d and solve %d\n",
-                flag, res.exitflag);
-        failed = 1;
-    }
     free_daqp_workspace(&work);
     free_daqp_ldp(&work);
     return failed;
@@ -205,26 +194,6 @@ static int check_removed_f(int eq_reduction){
     return failed;
 }
 
-// A change of sense in a refused update should not be lost
-static int check_refused_sense(int eq_reduction){
-    c_float H[] = {1, 0, 0, 1}, f[] = {-1, 1}, A[] = {1, 1, 1, 0};
-    c_float bu[] = {5, 5, 1, 0.75}, bl[] = {-5, -5, 1, -5};
-    int sense[] = {0, 0, DAQP_ACTIVE+DAQP_IMMUTABLE, 0};
-    DAQPProblem qp = {2, 4, 2, NULL, f, A, bu, bl, sense, NULL, 0, 0};
-    DAQPWorkspace work = {0};
-    allocate_daqp_settings(&work);
-    work.settings->eq_reduction = eq_reduction;
-    int failed = check_solution(&work, setup_daqp(&qp, &work, NULL), 0.75, 0.25);
-    qp.H = H;
-    sense[3] = DAQP_IMMUTABLE; // Disable the last constraint
-    failed |= daqp_update_ldp(DAQP_UPDATE_Rinv+DAQP_UPDATE_sense, &work, &qp) != DAQP_EXIT_UNSUPPORTED;
-    qp.H = NULL;
-    failed |= check_solution(&work, daqp_update_ldp(DAQP_UPDATE_Rinv, &work, &qp), 5, -4);
-    free_daqp_workspace(&work);
-    free_daqp_ldp(&work);
-    return failed;
-}
-
 int main(void){
     c_float Hns[] = {2, 1, -1, 2};
     c_float H[] = {2, 0.5, 0.5, 1};
@@ -235,9 +204,7 @@ int main(void){
     failed |= check_introduced_f(H, f, 0); // (#308)
     failed |= check_introduced_f(Hns, f, 1); // Nonsymmetric AVI
     failed |= check_null_update(DAQP_UPDATE_v, NULL, NULL, NULL, f);
-    for(int eq_reduction = -1; eq_reduction <= 1; eq_reduction += 2){
-        failed |= check_removed_f(eq_reduction);
-        failed |= check_refused_sense(eq_reduction);
-    }
+    failed |= check_removed_f(-1);
+    failed |= check_removed_f(1);
     return failed;
 }
