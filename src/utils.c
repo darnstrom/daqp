@@ -763,7 +763,9 @@ int daqp_update_d(DAQPWorkspace *work, const c_float *bupper, const c_float *blo
         }
     }
 
-    if(work->v == NULL) return do_activate;
+    // No linear term (without f, only proximal and AVI iterations form a nonzero v)
+    if(work->v == NULL || (work->qp->f == NULL && work->n_prox == 0 && work->avi == NULL))
+        return do_activate;
     // Simple bounds
     if(work->Rinv !=NULL){
         for(i = 0,disp=0;i<work->ms;i++){
