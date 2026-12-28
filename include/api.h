@@ -44,10 +44,11 @@ size_t daqp_bnb_memsize(int n, int nb, int ns, int m);
 int setup_daqp_bnb_mem(DAQPWorkspace* work, const int* sense, int nb, int ns, int m, void* mem);
 
 void allocate_daqp_settings(DAQPWorkspace *work);
-void allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns);
+// These return DAQP_EXIT_MEMORY (with nothing left allocated) if an allocation fails
+int allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns);
 void init_daqp_workspace(DAQPWorkspace *work, int n);
-void allocate_daqp_ldp(DAQPWorkspace *work, int n, int m, int ms, int alloc_R, int alloc_v);
-void allocate_daqp_avi(DAQPAVI *avi, int n);
+int allocate_daqp_ldp(DAQPWorkspace *work, int n, int m, int ms, int alloc_R, int alloc_v);
+int allocate_daqp_avi(DAQPAVI *avi, int n); // (freed by free_daqp_avi, also on failure)
 // Per-constraint soft weights (both return 0 if the build has no support)
 int  daqp_allocate_soft_weights(DAQPWorkspace *work);
 int  daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_float *rho_u,

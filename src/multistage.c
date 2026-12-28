@@ -2004,7 +2004,12 @@ static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem
     // DAQP workspace for the LDP in v (M is implicit)
     if(own){
         allocate_daqp_settings(work);
-        allocate_daqp_workspace(work, ow->nvmax, ns);
+        if(allocate_daqp_workspace(work, ow->nvmax, ns) < 0 || work->settings == NULL){
+            if(!own_settings) work->settings = NULL;
+            free_daqp_workspace(work);
+            free(mem);
+            return DAQP_EXIT_MEMORY;
+        }
         free(work->prox_mask); // (unused: the proximal iterations of Mop shift all directions; xold holds the incumbent of BnB)
         work->prox_mask = NULL;
     }

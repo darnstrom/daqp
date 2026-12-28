@@ -203,6 +203,7 @@ DAQPProblem* daqp_presolve(DAQPWorkspace* work, DAQPProblem* qp){
     if(mA <= 0 || qp->A == NULL) return qp;
     if(cp == NULL)
         cp = work->bnb->ps_qp = malloc(sizeof(DAQPProblem)+((size_t)mA*n+2*m)*sizeof(c_float));
+    if(cp == NULL) return qp; // Out of memory: solve without presolve
     *cp = *qp; // H, f and the sense are shared
     cp->A = presolve_A(cp);
     cp->bupper = presolve_bupper(cp);
