@@ -1967,7 +1967,7 @@ static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem
 
     // A block for the dimensions of the problem
     if(own && ((size = multistage_size(user, multistage_x0free(user, NULL), 0, ns)) == 0 || (mem = malloc(size)) == NULL))
-        return DAQP_EXIT_UNSUPPORTED;
+        return DAQP_EXIT_MEMORY;
     // The head first (its size from the dimensions)
     M.base = NULL; M.n = 0;
     multistage_head(&M, user);
@@ -2004,7 +2004,12 @@ static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem
     // DAQP workspace for the LDP in v (M is implicit)
     if(own){
         allocate_daqp_settings(work);
-        allocate_daqp_workspace(work, ow->nvmax, ns);
+        if(allocate_daqp_workspace(work, ow->nvmax, ns) < 0 || work->settings == NULL){
+            if(!own_settings) work->settings = NULL;
+            free_daqp_workspace(work);
+            free(mem);
+            return DAQP_EXIT_MEMORY;
+        }
         free(work->prox_mask); // (unused: the proximal iterations of Mop shift all directions; xold holds the incumbent of BnB)
         work->prox_mask = NULL;
     }

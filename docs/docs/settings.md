@@ -55,6 +55,7 @@ Table of contents
 |-6|Initial working set overdetermined|
 |-7|Time limit reached|
 |-8|Unsupported problem|
+|-9|Out of memory|
 
 ## Constraint classification
 The type of a constraint is classified through an integer value (called sense), where the bits in this integer encode different properties: 

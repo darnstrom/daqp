@@ -18,6 +18,10 @@ void render_daqp_workspace(DAQPWorkspace* work, const char *fname, const char *d
         daqp_update_ldp(DAQP_IS_REDUCED(work) ? DAQP_UPDATE_eliminate : 0,work,work->qp);
     // If the equality constraints are eliminated, the reduced problem is generated
     const int reduced = daqp_eq_install(work);
+    if(reduced < 0){ // Out of memory
+        work->settings->presolve = presolve;
+        return;
+    }
     char *hfname= malloc(strlen(dir)+strlen(fname) + 3); // two chars for .h and 1 for terminator
     char *hguard= malloc(strlen(fname) + 3); // two chars for _H and 1 for terminator
     char *cfname= malloc(strlen(dir)+strlen(fname) + 3); // two chars for .c and 1 for terminator

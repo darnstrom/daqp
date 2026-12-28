@@ -24,6 +24,10 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
         return;
     }
     reduced = daqp_eq_install(work);
+    if(reduced < 0){
+        res->exitflag = reduced;
+        return;
+    }
 #ifdef PROFILING
     DAQPtimer timer;
     tic(&timer);
@@ -231,14 +235,15 @@ int setup_daqp_main(DAQPProblem* qp, DAQPWorkspace *work, c_float* setup_time, i
         allocate_daqp_settings(work);
     else
         own_settings = 0;
-    allocate_daqp_workspace(work,qp->n,ns);
+    errorflag = allocate_daqp_workspace(work,qp->n,ns);
+    if(work->settings == NULL) errorflag = DAQP_EXIT_MEMORY;
 
-    if(qp->problem_type == 1){ // Problem type 1 == AVI
+    if(errorflag >= 0 && qp->problem_type == 1){ // Problem type 1 == AVI
         work->avi= malloc(sizeof(DAQPAVI));
-        allocate_daqp_avi(work->avi,qp->n);
+        errorflag = work->avi == NULL ? DAQP_EXIT_MEMORY : allocate_daqp_avi(work->avi,qp->n);
     }
 
-    errorflag = setup_daqp_bnb(work, qp->sense, nb, ns, qp->m);
+    if(errorflag >= 0) errorflag = setup_daqp_bnb(work, qp->sense, nb, ns, qp->m);
     if(errorflag >= 0) errorflag = setup_daqp_ldp(work,qp,init_mask);
     if(errorflag < 0){
         if(own_settings==0) work->settings = NULL;
@@ -279,7 +284,8 @@ int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem *qp, const int init_mask){
         work->n_prox = work->n;
 
     // Allocate memory for LDP
-    allocate_daqp_ldp(work, qp->n, qp->m, qp->ms, alloc_R, alloc_v);
+    error_flag = allocate_daqp_ldp(work, qp->n, qp->m, qp->ms, alloc_R, alloc_v);
+    if(error_flag < 0) return error_flag;
 
     // Update hierarchy if hqp
     if(qp->nh > 1) update_mask |= DAQP_UPDATE_hierarchy;
@@ -318,6 +324,7 @@ int setup_daqp_bnb_mem(DAQPWorkspace* work, const int* sense, int nb, int ns, in
     if((work->bnb == NULL) && (nb >0)){
         // (the integers last, which keeps all arrays in a given block aligned)
         work->bnb= bnb_take(&p, sizeof(DAQPBnB));
+        if(work->bnb == NULL) return DAQP_EXIT_MEMORY;
         work->bnb->tree= bnb_take(&p, (nb+1)*sizeof(DAQPNode));
         work->bnb->RinvD= bnb_take(&p, work->n*sizeof(c_float));
         work->bnb->reg= bnb_take(&p, work->n*sizeof(c_float));
@@ -328,8 +335,14 @@ int setup_daqp_bnb_mem(DAQPWorkspace* work, const int* sense, int nb, int ns, in
         work->bnb->bin_ids = bnb_take(&p, nb*sizeof(int));
         work->bnb->fixed_ids= bnb_take(&p, (nb+1)*sizeof(int));
         work->bnb->mark = bnb_take(&p, m*sizeof(int));
-        memset(work->bnb->mark, 0, m*sizeof(int));
         work->bnb->ps_qp = NULL; // Allocated by the first presolve
+        if(!work->bnb->tree || !work->bnb->RinvD || !work->bnb->reg || !work->bnb->xtmp ||
+                !work->bnb->lam || !work->bnb->tree_WS || !work->bnb->root_WS ||
+                !work->bnb->bin_ids || !work->bnb->fixed_ids || !work->bnb->mark){
+            free_daqp_bnb(work); // (only reached if mem == NULL)
+            return DAQP_EXIT_MEMORY;
+        }
+        memset(work->bnb->mark, 0, m*sizeof(int));
 
         work->bnb->nb = nb;
         work->bnb->n_nodes = 0;
@@ -377,7 +390,7 @@ void free_daqp_ldp(DAQPWorkspace *work){
 void allocate_daqp_settings(DAQPWorkspace *work){
     if(work->settings == NULL){
         work->settings = malloc(sizeof(DAQPSettings));
-        daqp_default_settings(work->settings);
+        if(work->settings != NULL) daqp_default_settings(work->settings);
     }
 }
 
@@ -399,8 +412,29 @@ void free_daqp_bnb(DAQPWorkspace* work){
     }
 }
 
+static void free_iterates(DAQPWorkspace *work){
+    free(work->lam);
+    free(work->lam_star);
+
+    free(work->WS);
+
+    free(work->L);
+    free(work->D);
+
+    free(work->xldl);
+    free(work->zldl);
+
+    free(work->u);
+
+    free(work->xold);
+
+    free(work->prox_mask);
+
+    work->lam = NULL; // Marks the iterates as freed
+}
+
 // Allocate memory for iterates
-void allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns){
+int allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns){
     const int nt = n + ns; //To account for soft_constraints
     work->lam = malloc((nt+1)*sizeof(c_float));
     work->lam_star = malloc((nt+1)*sizeof(c_float));
@@ -422,6 +456,13 @@ void allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns){
     work->w_us= NULL;
 
     init_daqp_workspace(work, n);
+
+    if(!work->lam || !work->lam_star || !work->WS || !work->D || !work->xldl || !work->zldl || !work->L ||
+            (n > 0 && (!work->u || !work->xold || !work->prox_mask))){
+        free_iterates(work);
+        return DAQP_EXIT_MEMORY;
+    }
+    return 1;
 }
 
 // Initialize a workspace whose arrays are already set (the iterate x is u)
@@ -448,11 +489,10 @@ void init_daqp_workspace(DAQPWorkspace *work, int n){
     reset_daqp_workspace(work);
 }
 
-void allocate_daqp_ldp(DAQPWorkspace *work, int n, int m, int ms, int alloc_R, int alloc_v){
+int allocate_daqp_ldp(DAQPWorkspace *work, int n, int m, int ms, int alloc_R, int alloc_v){
     int i;
     // Always allocate scaling, M ,dupper, dlower,sense
     work->scaling= malloc(m*sizeof(c_float));
-    for(i =0; i < ms; i++) work->scaling[i] =1;
     work->M = malloc(n*(m-ms)*sizeof(c_float));
     work->Mu = m > ms ? malloc((m-ms)*sizeof(c_float)) : NULL;
     work->dupper = malloc(m*sizeof(c_float));
@@ -464,6 +504,19 @@ void allocate_daqp_ldp(DAQPWorkspace *work, int n, int m, int ms, int alloc_R, i
     // Allocate memory for v
     work->v = (alloc_v == 1) ? malloc(n*sizeof(c_float)) :  NULL;
 
+    // (arrays of size zero can be NULL)
+    if((m > 0 && (!work->scaling || !work->dupper || !work->dlower || !work->sense)) ||
+            (n > 0 && ((m > ms && !work->M) || (alloc_R == 1 && !work->Rinv) || (alloc_v == 1 && !work->v))) ||
+            (m > ms && !work->Mu)){
+        free(work->scaling); free(work->M); free(work->Mu);
+        free(work->dupper); free(work->dlower); free(work->sense);
+        free(work->Rinv); free(work->v);
+        work->scaling = work->M = work->Mu = work->dupper = work->dlower = work->Rinv = work->v = NULL;
+        work->sense = NULL; // Marks the LDP as freed
+        return DAQP_EXIT_MEMORY;
+    }
+    for(i =0; i < ms; i++) work->scaling[i] =1;
+    return 1;
 }
 
 // Weights of the soft constraints, in one block (zero selects the default).
@@ -493,6 +546,7 @@ void daqp_refresh_soft_weights(DAQPWorkspace *work){
     int i, rebuild = 0;
     // The working set is that of the reduced problem if equalities are eliminated
     const int reduced = daqp_eq_install(work);
+    if(reduced < 0) return; // Out of memory (the LDP is formed again before the next solve)
     // Only an active soft constraint makes the factorization stale.
     for(i = 0; i < work->n_active; i++)
         if(DAQP_IS_SOFT(work->WS[i])){
@@ -522,7 +576,7 @@ int daqp_set_soft_weights(DAQPWorkspace *work, const c_float *rho_l, const c_flo
     return 1;
 }
 
-void allocate_daqp_avi(DAQPAVI* avi, const int n){
+int allocate_daqp_avi(DAQPAVI* avi, const int n){
     avi->is_symmetric = 0;
     avi->retry_rho_needed = 0;
     avi->rho = 0.0;
@@ -560,31 +614,19 @@ void allocate_daqp_avi(DAQPAVI* avi, const int n){
     avi->xtemp = malloc(n*sizeof(c_float));
     avi->unit = malloc(n*sizeof(c_float));
     avi->lam_buffer = malloc(n*sizeof(c_float));
+
+    if(n > 0 && (!avi->Hsym || !avi->Hs_rho || !avi->H_rho || !avi->P_H2 || !avi->LU_H || !avi->P_H ||
+                !avi->kkt_buffer || !avi->P_S || !avi->kkt_WS || !avi->kkt_raw || !avi->kkt_raw_old ||
+                !avi->kkt_pos || !avi->Hinv_f || !avi->Sinv || !avi->Hx || !avi->x || !avi->y ||
+                !avi->xtemp || !avi->unit || !avi->lam_buffer))
+        return DAQP_EXIT_MEMORY;
+    return 1;
 }
 
 
 // Free memory for iterates
 void free_daqp_workspace(DAQPWorkspace *work){
-    if(work->lam != NULL){
-        free(work->lam);
-        free(work->lam_star);
-
-        free(work->WS);
-
-        free(work->L);
-        free(work->D);
-
-        free(work->xldl);
-        free(work->zldl);
-
-        free(work->u);
-
-        free(work->xold);
-
-        free(work->prox_mask);
-
-        work->lam = NULL;
-    }
+    if(work->lam != NULL) free_iterates(work);
 
     if(work->settings != NULL){
         free(work->settings);
@@ -806,6 +848,7 @@ void daqp_dual_init_active(DAQPProblem* qp, c_float* lam){
 void daqp_set_primal_start(DAQPWorkspace* work, c_float* x){
     // x is given for the original problem, also if its equalities are eliminated
     const int reduced = daqp_eq_install(work);
+    if(reduced < 0) return; // Out of memory
     if(!(work->state & DAQP_STATE_UNCONSTRAINED)){
         int i;
         if(reduced) daqp_eq_set_primal_start(work,x);
