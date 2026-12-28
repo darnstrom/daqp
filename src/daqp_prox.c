@@ -3,6 +3,8 @@
 #include "auxiliary.h"
 #include "utils.h"
 #include <math.h>
+#include <float.h>
+#include <stdlib.h>
 
 // Delay the extra projection work until ordinary proximal steps are slow.
 #define DAQP_PROX_FACE_START 16
@@ -11,11 +13,17 @@
 // halved during the last DAQP_PROX_STALL_ITERS outer iterations on an unchanged working set
 #define DAQP_PROX_STALL_ITERS 20
 #define DAQP_PROX_EPS_MIN 1e-9
+// Times that eps is increased further (by 10) if an inner problem still fails with DAQP_STATE_ROBUST
+#define DAQP_PROX_MAX_RAISES 2
+#define DAQP_PROX_CG_ITERS 60 // Maximum number of conjugate-gradient iterations in prox_face_step
 
 static int prox_project_step(DAQPWorkspace* work, c_float eps);
+static int prox_face_step(DAQPWorkspace* work, c_float eps);
+static c_float prox_noise(const DAQPWorkspace* work, c_float eps);
 static int prox_step(DAQPWorkspace* work, c_float* s_prev, c_float eps, int projected);
 static void prox_rescale(DAQPWorkspace* work, c_float eps, c_float eps_new, int weigh);
-static int prox_is_infeasible(const DAQPWorkspace* work);
+static int prox_is_infeasible(DAQPWorkspace* work);
+static int prox_certified_direction(DAQPWorkspace* work);
 
 /* --------------------------------------------------------------------------
  * daqp_prox  --  outer proximal-point / semi-proximal loop
@@ -62,7 +70,10 @@ int daqp_prox(DAQPWorkspace *work){
     const int adaptive = !is_lp && !all_pd && work->avi == NULL &&
         work->prox_mask != NULL && work->n_prox < nx;
     c_float eps_max = eps, eps_min = eps, dx_stall = -1; // eps_min = eps: not lowered
-    int rescaled = 0;
+    int rescaled = 0, raises = 0;
+    // The robust mode is for proximal QPs (whose failure is not a proof of infeasibility)
+    const int can_recover = !is_lp && !all_pd && op == NULL && work->avi == NULL;
+    work->state &= ~DAQP_STATE_ROBUST;
     if(adaptive){
         c_float hmax = 0;
         for(i = 0; i < nx; i++){
@@ -172,15 +183,25 @@ int daqp_prox(DAQPWorkspace *work){
         exitflag = daqp_ldp(work);
 
         total_iter += work->iterations;
-        if(adaptive && eps < eps_max && total_iter < work->settings->iter_limit &&
-                (exitflag == DAQP_EXIT_CYCLE ||
-                 (exitflag == DAQP_EXIT_INFEASIBLE && !prox_is_infeasible(work)))){
-            prox_rescale(work,eps,eps_max,0);
-            eps = eps_max;
+        if((exitflag == DAQP_EXIT_CYCLE || exitflag == DAQP_EXIT_INFEASIBLE) && can_recover){
+            const int proven = exitflag == DAQP_EXIT_INFEASIBLE && prox_is_infeasible(work);
+            c_float eps_new = eps;
+            if(total_iter >= work->settings->iter_limit || (proven && prox_certified_direction(work))) break;
+            if(adaptive && eps < eps_max) eps_new = eps_max;
+            else if(exitflag == DAQP_EXIT_INFEASIBLE && work->sing_ind == DAQP_EMPTY_IND)
+                break; // Due to fval_bound or an inconsistent dual
+            else if(!(work->state & DAQP_STATE_ROBUST)) work->state |= DAQP_STATE_ROBUST;
+            else if(adaptive && raises++ < DAQP_PROX_MAX_RAISES) eps_new = eps_max = 10*eps;
+            else{
+                if(!proven) exitflag = DAQP_EXIT_CYCLE;
+                break;
+            }
+            // Solve again from the same center
+            if(eps_new != eps) prox_rescale(work,eps,eps_new,0);
+            eps = eps_min = eps_new; // Not lowered again
             rescaled = 1;
-            eps_min = eps_max; // Not lowered again
             s_prev = -1;
-            for(i = 0; i < nx; i++) work->x[i] = work->xold[i]; // The center
+            for(i = 0; i < nx; i++) work->x[i] = work->xold[i];
             continue;
         }
         if(exitflag < 0)
@@ -209,6 +230,8 @@ int daqp_prox(DAQPWorkspace *work){
          * as optimal.
          * ----------------------------------------------------------------*/
         tol_stat = is_lp ? eta*eps : eta/eps;
+        const int robust = work->state & DAQP_STATE_ROBUST;
+        if(robust) tol_stat = fmax(tol_stat,prox_noise(work,eps));
         if(op != NULL){ // (no acceleration: it needs H and A)
             if(max_diff <= tol_stat){
                 exitflag = DAQP_EXIT_OPTIMAL;
@@ -263,6 +286,10 @@ int daqp_prox(DAQPWorkspace *work){
                 center_relaxed = 1;
             }
             else{
+                if(robust && work->iterations == 1 && prox_face_step(work,eps)){
+                    s_prev = 1; // (a full step)
+                    projected = 1;
+                }
                 const int step_flag = prox_step(work,&s_prev,eps,projected);
                 if(step_flag == DAQP_EXIT_UNBOUNDED){
                     exitflag = DAQP_EXIT_UNBOUNDED;
@@ -282,6 +309,7 @@ int daqp_prox(DAQPWorkspace *work){
     }
 
     // Finalize
+    work->state &= ~DAQP_STATE_ROBUST;
     if(total_iter >= work->settings->iter_limit) exitflag = DAQP_EXIT_ITERLIMIT;
     work->iterations = total_iter;
     if(op != NULL) return exitflag; // (the operator forms the solution)
@@ -307,22 +335,12 @@ int daqp_prox(DAQPWorkspace *work){
     return exitflag;
 }
 
-/* At the inner optimum, -g = E*(x-xold) + A_W'*lambda (E the proximal shift).
- * The steepest descent direction on the active face, in the metric of H+E, is
- * therefore Rinv*(I-M_W'*(M_W*M_W')^{-1}*M_W)*Rinv'*E*(x-xold). It is stored
- * as x-xold for prox_step (xold is not needed as a center again).
- */
-static int prox_project_step(DAQPWorkspace* work, c_float eps){
+// r <-- Rinv*(I-M_W'*(M_W*M_W')^{-1}*M_W)*Rinv'*r (xldl and zldl are scratch)
+static void prox_project(DAQPWorkspace* work, c_float* r){
     int i, j, id;
     const int n = work->n, na = work->n_active;
-    c_float *r = work->xold, *saved_v = work->v, sum;
-    // Near a vertex, the inner solver resolves the remaining face cheaper
-    if(na >= 9*n/10 || work->sing_ind != DAQP_EMPTY_IND || work->qp->H == NULL) return 0;
-    for(i = 0; i < na; i++) if(DAQP_IS_SOFT(work->WS[i])) return 0;
-    // r = Rinv'*E*(x-xold) (daqp_update_v transforms in place into v)
-    for(i = 0; i < n; i++)
-        r[i] = (work->prox_mask == NULL || work->prox_mask[i]) ? eps*(work->x[i]-r[i]) : 0;
-    work->v = r;
+    c_float *saved_v = work->v, sum;
+    work->v = r; // (daqp_update_v transforms in place into v)
     daqp_update_v(r,work);
     work->v = saved_v;
     // r <-- r - M_W'*(M_W*M_W')^{-1}*M_W*r
@@ -338,9 +356,82 @@ static int prox_project_step(DAQPWorkspace* work, c_float eps){
     daqp_solve_working_set(work);
     daqp_sub_working_set_rows(work,work->xldl,r);
     daqp_apply_Rinv(work,r);
-    for(i = 0; i < n; i++) work->xold[i] = work->x[i]-r[i];
     work->reuse_ind = 0;
+}
+
+/* At the inner optimum, -g = E*(x-xold) + A_W'*lambda (E the proximal shift).
+ * The steepest descent direction on the active face, in the metric of H+E, is
+ * therefore Rinv*(I-M_W'*(M_W*M_W')^{-1}*M_W)*Rinv'*E*(x-xold). It is stored
+ * as x-xold for prox_step (xold is not needed as a center again).
+ */
+static int prox_project_step(DAQPWorkspace* work, c_float eps){
+    int i;
+    const int n = work->n, na = work->n_active;
+    c_float *r = work->xold;
+    // Near a vertex, the inner solver resolves the remaining face cheaper
+    if(na >= 9*n/10 || work->sing_ind != DAQP_EMPTY_IND || work->qp->H == NULL) return 0;
+    for(i = 0; i < na; i++) if(DAQP_IS_SOFT(work->WS[i])) return 0;
+    for(i = 0; i < n; i++)
+        r[i] = (work->prox_mask == NULL || work->prox_mask[i]) ? eps*(work->x[i]-r[i]) : 0;
+    prox_project(work,r);
+    for(i = 0; i < n; i++) work->xold[i] = work->x[i]-r[i];
     return 1;
+}
+
+/* Minimize the QP, without the regularization, on the active face with conjugate gradients
+ * preconditioned by the inner QP (prox_project). The first residual is -g = E*(x-xold), as in
+ * prox_project_step. The step is stored as x-xold for prox_step; if a direction without
+ * curvature is found, it is stored instead. Returns 0 if x-xold is left as is. */
+static int prox_face_step(DAQPWorkspace* work, c_float eps){
+    int i, j, k;
+    const int n = work->n;
+    const c_float* H = work->qp->H;
+    c_float rz, rz0 = 0, rz_old = 1, php, pp, hmax = 0;
+    c_float *r = work->v, *hp = work->zldl, *y = work->xold, *z, *p; // (v is formed anew by daqp_prox)
+    if(work->sing_ind != DAQP_EMPTY_IND || H == NULL) return 0;
+    for(i = 0; i < work->n_active; i++) if(DAQP_IS_SOFT(work->WS[i])) return 0;
+    if((z = calloc(2*(size_t)n,sizeof(c_float))) == NULL) return 0;
+    p = z+n;
+    for(i = 0; i < n; i++){
+        r[i] = (work->prox_mask == NULL || work->prox_mask[i]) ? eps*(work->x[i]-y[i]) : 0;
+        y[i] = work->x[i];
+        hmax = fmax(hmax,H[(size_t)i*n+i]);
+    }
+    for(k = 0; k < DAQP_PROX_CG_ITERS; k++){
+        for(i = 0; i < n; i++) z[i] = r[i];
+        prox_project(work,z);
+        for(i = 0, rz = 0; i < n; i++) rz += r[i]*z[i];
+        if(k == 0) rz0 = rz;
+        if(rz <= 1e-20*rz0) break; // Converged
+        for(i = 0, pp = 0; i < n; i++){
+            p[i] = z[i] + rz/rz_old*p[i];
+            pp += p[i]*p[i];
+        }
+        for(i = 0, php = 0; i < n; i++){
+            for(j = 0, hp[i] = 0; j < n; j++) hp[i] += H[(size_t)i*n+j]*p[j];
+            php += p[i]*hp[i];
+        }
+        if(php <= work->settings->zero_tol*hmax*pp){ // No curvature (unless p is only rounding errors)
+            if(rz > 1e-8*rz0) for(i = 0; i < n; i++) y[i] = work->x[i]-p[i];
+            break;
+        }
+        for(i = 0; i < n; i++){
+            y[i] -= rz/php*p[i];
+            r[i] -= rz/php*hp[i];
+        }
+        rz_old = rz;
+    }
+    free(z);
+    return 1;
+}
+
+// Smallest x-xold that is not only rounding errors in the multipliers (of the LDP)
+static c_float prox_noise(const DAQPWorkspace* work, c_float eps){
+    int i;
+    c_float lam = 0;
+    for(i = 0; i < work->n_active; i++)
+        lam = fmax(lam,fabs(work->lam_star[i])/(work->scaling != NULL ? work->scaling[work->WS[i]] : 1));
+    return 4*(sizeof(c_float) == sizeof(float) ? FLT_EPSILON : DBL_EPSILON)*lam/sqrt(eps);
 }
 
 // Step length -g'd/d'Hd that minimizes the objective along d = x-x_old (d in
@@ -529,11 +620,16 @@ static void prox_rescale(DAQPWorkspace* work, c_float eps, c_float eps_new, int 
 // of a singular working set) is valid and implies a violation above primal_tol.
 // In the constraints of the QP, q = S*lam_star gives sum q_i a_i = 0, and hence
 // max violation >= (-sum q_i b_i - sum_wrong |q_i| (bu_i-bl_i))/sum |q_i|, where the
-// sign of q_i is wrong for a violated b_i (only acceptable for two-sided constraints)
-static int prox_is_infeasible(const DAQPWorkspace* work){
-    int i, id, lower;
-    c_float q, gap = 0, norm = 0, wrong = 0;
+// sign of q_i is wrong for a violated b_i (only acceptable for two-sided constraints).
+// The gap also has to exceed what the rounding errors in sum q_i a_i = 0 give at the center xold
+static int prox_is_infeasible(DAQPWorkspace* work){
+    int i, j, id, lower;
+    const int n = work->n, ms = work->ms;
+    c_float q, gap = 0, norm = 0, wrong = 0, noise = 0;
+    c_float *r = work->zldl; // sum q_i a_i
     if(work->sing_ind == DAQP_EMPTY_IND) return 0;
+    work->reuse_ind = 0; // zldl is scratch
+    for(j = 0; j < n; j++) r[j] = 0;
     for(i = 0; i < work->n_active; i++){
         id = work->WS[i];
         lower = DAQP_IS_LOWER(id);
@@ -545,8 +641,24 @@ static int prox_is_infeasible(const DAQPWorkspace* work){
             else wrong += q < 0 ? -q : q;
         }
         norm += q < 0 ? -q : q;
+        if(id < ms) r[id] += q;
+        else for(j = 0; j < n; j++) r[j] += q*work->qp->A[(size_t)(id-ms)*n+j];
     }
-    return wrong <= 1e-8*norm && gap > work->settings->primal_tol*norm;
+    for(j = 0; j < n; j++) noise += fabs(r[j]*work->xold[j]);
+    return wrong <= 1e-8*norm && gap > work->settings->primal_tol*norm && gap > noise;
+}
+
+// Whether the certificate holds despite its error r = M_W'*lam_star, for a u of the current size
+// (fval = |u|^2). Otherwise, it is only trusted if the problem cannot be solved in another way
+static int prox_certified_direction(DAQPWorkspace* work){
+    int i;
+    c_float gap = 0, r2 = 0, *r = work->zldl;
+    for(i = 0; i < work->n; i++) r[i] = 0;
+    daqp_sub_working_set_rows(work,work->lam_star,r);
+    for(i = 0; i < work->n; i++) r2 += r[i]*r[i];
+    for(i = 0; i < work->n_active; i++)
+        gap -= work->lam_star[i]*(DAQP_IS_LOWER(work->WS[i]) ? work->dlower[work->WS[i]] : work->dupper[work->WS[i]]);
+    return gap > 0 && gap*gap > r2*work->fval;
 }
 
 // The objective of the solution, as in daqp_extract_result (for a QP, it includes the

@@ -725,6 +725,20 @@ int daqp_certified_dependency(DAQPWorkspace *work){
     return rmax <= work->settings->zero_tol*p1 || daqp_box_farkas(work, r, work->lam_star, 1);
 }
 
+// Rounding errors in the singular direction (in lam_star): eps*max|p|/min(D), at least zero_tol
+static c_float daqp_direction_noise(const DAQPWorkspace *work){
+    int i;
+    c_float pmax = 0, min_D = 1, tol;
+    for(i = 0; i <= work->sing_ind; i++){
+        const c_float p = work->lam_star[i] < 0 ? -work->lam_star[i] : work->lam_star[i];
+        if(p > pmax) pmax = p;
+        if(i < work->sing_ind && work->D[i] < min_D) min_D = work->D[i];
+    }
+    tol = (sizeof(c_float) == sizeof(float) ? FLT_EPSILON : DBL_EPSILON)/min_D;
+    tol = pmax*(tol < 1e-6 ? tol : 1e-6);
+    return tol > work->settings->zero_tol ? tol : work->settings->zero_tol;
+}
+
 // Whether the other constraints of a singular working set imply the last one: the bounds are
 // consistent along the dependency, and no mutable constraint can leave along it (as in
 // daqp_remove_blocking), so that the dependency would otherwise certify infeasibility
@@ -732,6 +746,7 @@ int daqp_implied_last(DAQPWorkspace *work){
     int i, id;
     c_float residual = 0, scale = 1, term;
     daqp_compute_singular_direction(work);
+    const c_float ntol = (work->state & DAQP_STATE_ROBUST) ? daqp_direction_noise(work) : work->settings->zero_tol;
     if(DAQP_IS_LINEAR(work->WS[work->sing_ind])) return 0; // (its multiplier might be w, and not zero)
     for(i = 0; i <= work->sing_ind; i++){
         id = work->WS[i];
@@ -739,7 +754,7 @@ int daqp_implied_last(DAQPWorkspace *work){
         residual += term;
         scale += term < 0 ? -term : term;
         if(i < work->sing_ind && !DAQP_IS_IMMUTABLE(id) && (DAQP_IS_SOFT(id) ||
-                    (DAQP_IS_LOWER(id) ? -work->lam_star[i] : work->lam_star[i]) < -work->settings->zero_tol))
+                    (DAQP_IS_LOWER(id) ? -work->lam_star[i] : work->lam_star[i]) < -ntol))
             return 0; // Can leave
     }
     return residual <= work->settings->primal_tol*scale && residual >= -work->settings->primal_tol*scale;
