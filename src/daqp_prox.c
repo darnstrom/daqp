@@ -19,6 +19,7 @@
 
 static int prox_project_step(DAQPWorkspace* work, c_float eps);
 static int prox_face_step(DAQPWorkspace* work, c_float eps);
+static c_float prox_curvature_step(DAQPWorkspace* work);
 static c_float prox_noise(const DAQPWorkspace* work, c_float eps);
 static int prox_step(DAQPWorkspace* work, c_float* s_prev, c_float eps, int projected);
 static void prox_rescale(DAQPWorkspace* work, c_float eps, c_float eps_new, int weigh);
@@ -71,6 +72,7 @@ int daqp_prox(DAQPWorkspace *work){
         work->prox_mask != NULL && work->n_prox < nx;
     c_float eps_max = eps, eps_min = eps, dx_stall = -1; // eps_min = eps: not lowered
     int rescaled = 0, raises = 0;
+    int ws_unchanged = 0; // Number of outer iterations in a row with the same working set
     // The robust mode is for proximal QPs (whose failure is not a proof of infeasibility)
     const int can_recover = !is_lp && !all_pd && op == NULL && work->avi == NULL;
     work->state &= ~DAQP_STATE_ROBUST;
@@ -183,6 +185,7 @@ int daqp_prox(DAQPWorkspace *work){
         exitflag = daqp_ldp(work);
 
         total_iter += work->iterations;
+        ws_unchanged = work->iterations == 1 ? ws_unchanged+1 : 0;
         if((exitflag == DAQP_EXIT_CYCLE || exitflag == DAQP_EXIT_INFEASIBLE) && can_recover){
             const int proven = exitflag == DAQP_EXIT_INFEASIBLE && prox_is_infeasible(work);
             c_float eps_new = eps;
@@ -261,7 +264,7 @@ int daqp_prox(DAQPWorkspace *work){
                 max_diff = fabs(work->x[i] - work->xold[i]);
                 if(max_diff > dx) dx = max_diff;
             }
-            stalled = work->iterations == 1 && dx_stall >= 0 && dx > 0.5*dx_stall;
+            stalled = ws_unchanged && dx_stall >= 0 && dx > 0.5*dx_stall;
             dx_stall = dx;
         }
 
@@ -271,13 +274,13 @@ int daqp_prox(DAQPWorkspace *work){
         // projecting the step onto the new face first.
         center_relaxed = 0;
         int projected = 0;
-        if(work->iterations != 1){ // The working set has changed
+        if(!ws_unchanged){ // The working set has changed
             s_prev = -1;
             projected = !is_lp && work->avi == NULL && work->settings->eps_prox < 0 &&
                 work->outer_iter >= DAQP_PROX_FACE_START && work->iterations <= 3 &&
                 prox_project_step(work,eps);
         }
-        if((work->iterations == 1 || projected) && work->n_active < nx &&
+        if((ws_unchanged || projected) && work->n_active < nx &&
                 total_iter < work->settings->iter_limit){
             if(work->avi != NULL){
                 for(i = 0; i < nx; i++)
@@ -286,7 +289,9 @@ int daqp_prox(DAQPWorkspace *work){
                 center_relaxed = 1;
             }
             else{
-                if(robust && work->iterations == 1 && prox_face_step(work,eps)){
+                // If the working set has stalled, step to the minimizer on its face
+                if((robust ? ws_unchanged > 0 : (!is_lp && ws_unchanged > 1 && work->outer_iter >= DAQP_PROX_FACE_START)) &&
+                        prox_face_step(work,eps)){
                     s_prev = 1; // (a full step)
                     projected = 1;
                 }
@@ -390,6 +395,9 @@ static int prox_face_step(DAQPWorkspace* work, c_float eps){
     c_float *r = work->v, *hp = work->zldl, *y = work->xold, *z, *p; // (v is formed anew by daqp_prox)
     if(work->sing_ind != DAQP_EMPTY_IND || H == NULL) return 0;
     for(i = 0; i < work->n_active; i++) if(DAQP_IS_SOFT(work->WS[i])) return 0;
+    rz = prox_curvature_step(work);
+    work->reuse_ind = 0;
+    if(rz < 0 || rz >= DAQP_INF) return 0; // x-xold is only rounding errors, or already a flat direction
     if((z = calloc(2*(size_t)n,sizeof(c_float))) == NULL) return 0;
     p = z+n;
     for(i = 0; i < n; i++){
