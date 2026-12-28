@@ -22,7 +22,7 @@ Table of contents
 | `dual_tol`	 | Tolerance for dual infeasibility| 1e-12|
 | `zero_tol` | Values below are regarded as zero | 1e-11|
 | `pivot_tol` | Value used for determining if rows in the LDL' factorization should be exchanged. A higher value improves stability. | 1e-8|
-| `progress_tol` | Minimum change in objective function to consider it progress | 1e-6|
+| `progress_tol` | Minimum change in objective function to consider it progress | 1e-14|
 | `cycle_tol` | Allowed number of iterations without progress before terminating| 10 |
 | `iter_limit` | Maximum number of iterations before terminating| 10000 |
 | `fval_bound` | Maximum allowed objective function value. The solver terminates if the dual objective exceeds this value (since it is a lower bound of the optimal value). | 1e30|

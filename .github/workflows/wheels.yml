@@ -2,16 +2,29 @@ name: Python Wheels
 
 on:
   workflow_dispatch:
+  # Only when the packaging changes; ci_python.yml tests the C code on the
+  # different platforms
   pull_request:
     branches: [master]
+    paths:
+      - "interfaces/daqp-python/**"
+      - "!interfaces/daqp-python/test/**"
+      - "!interfaces/daqp-python/examples/**"
+      - ".github/workflows/wheels.yml"
   push:
     tags: ['v*']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build_wheels:
     name: Build wheel on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
+      # A macOS job without a runner should not cancel the other wheels
+      fail-fast: false
       matrix:
         include:
           # aarch64 Linux runs on native ARM hosted runners (no QEMU) and keeps
