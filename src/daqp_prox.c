@@ -11,6 +11,7 @@
 #define DAQP_PROX_FACE_STEPS 3
 // Lower eps (by 10, down to DAQP_PROX_EPS_MIN*max H_ii) if the proximal step has not
 // halved during the last DAQP_PROX_STALL_ITERS outer iterations on an unchanged working set
+// (or on any working set after a failed inner problem, since eps has then been raised)
 #define DAQP_PROX_STALL_ITERS 20
 #define DAQP_PROX_EPS_MIN 1e-9
 // Times that eps is increased further (by 10) if an inner problem still fails with DAQP_STATE_ROBUST
@@ -71,7 +72,7 @@ int daqp_prox(DAQPWorkspace *work){
     const int adaptive = !is_lp && !all_pd && work->avi == NULL &&
         work->prox_mask != NULL && work->n_prox < nx;
     c_float eps_max = eps, eps_min = eps, dx_stall = -1; // eps_min = eps: not lowered
-    int rescaled = 0, raises = 0;
+    int rescaled = 0, raises = 0, recovered = 0;
     int ws_unchanged = 0; // Number of outer iterations in a row with the same working set
     // The robust mode is for proximal QPs (whose failure is not a proof of infeasibility)
     const int can_recover = !is_lp && !all_pd && op == NULL && work->avi == NULL;
@@ -201,7 +202,11 @@ int daqp_prox(DAQPWorkspace *work){
             }
             // Solve again from the same center
             if(eps_new != eps) prox_rescale(work,eps,eps_new,0);
-            eps = eps_min = eps_new; // Not lowered again
+            // Can be lowered again if the progress is slow, but not to the value that failed
+            eps_min = 10*eps < eps_new ? 10*eps : eps_new;
+            eps = eps_new;
+            recovered = 1;
+            dx_stall = -1;
             rescaled = 1;
             s_prev = -1;
             for(i = 0; i < nx; i++) work->x[i] = work->xold[i];
@@ -264,7 +269,7 @@ int daqp_prox(DAQPWorkspace *work){
                 max_diff = fabs(work->x[i] - work->xold[i]);
                 if(max_diff > dx) dx = max_diff;
             }
-            stalled = ws_unchanged && dx_stall >= 0 && dx > 0.5*dx_stall;
+            stalled = (ws_unchanged || recovered) && dx_stall >= 0 && dx > 0.5*dx_stall;
             dx_stall = dx;
         }
 
