@@ -161,8 +161,11 @@ DAQP::DAQP(int max_variables, int max_constraints, int max_constraints_in_level)
   , max_constraints_{max_constraints}
   , max_constraints_in_level_{max_constraints_in_level} {
     if (allocate_daqp_workspace(&work_, max_variables, max_constraints_in_level) < 0 ||
-        allocate_daqp_ldp(&work_, max_variables, max_constraints, 0, 1, 1) < 0)
+        allocate_daqp_ldp(&work_, max_variables, max_constraints, 0, 1, 1) < 0) {
+        work_.settings = nullptr;
+        free_daqp_workspace(&work_); // (the destructor is not called)
         throw std::bad_alloc();
+    }
     // Save pre-allocated buffers but start in LDP (identity Hessian) mode,
     // where Rinv must be NULL so the solver skips the Hessian back-transformation.
     rinv_buf_ = work_.Rinv;
