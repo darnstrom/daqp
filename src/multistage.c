@@ -1967,7 +1967,7 @@ static int multistage_setup(DAQPMultistage *user, DAQPWorkspace *work, void *mem
 
     // A block for the dimensions of the problem
     if(own && ((size = multistage_size(user, multistage_x0free(user, NULL), 0, ns)) == 0 || (mem = malloc(size)) == NULL))
-        return DAQP_EXIT_UNSUPPORTED;
+        return DAQP_EXIT_MEMORY;
     // The head first (its size from the dimensions)
     M.base = NULL; M.n = 0;
     multistage_head(&M, user);
