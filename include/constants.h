@@ -165,8 +165,7 @@ extern "C" {
 #define DAQP_STATE_UPDATE_FAILED 65536
 // A linear penalty (see DAQP_IS_LINEAR) with a free slack is in the working set
 #define DAQP_STATE_LINEAR_SLACK 131072
-// An inner problem of daqp_prox failed without proof of infeasibility: rounding errors in
-// singular directions are accounted for in the rest of the solve (see daqp_implied_last)
+// Account for rounding errors in singular directions (after a failure in daqp_prox)
 #define DAQP_STATE_ROBUST 262144
 // The latest daqp_solve succeeded without eliminated equalities (cleared by updates; bit 128 is unused in the state)
 #define DAQP_STATE_SOLVED 128

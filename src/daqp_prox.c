@@ -10,12 +10,11 @@
 #define DAQP_PROX_FACE_STEPS 3
 // Lower eps (by 10, down to DAQP_PROX_EPS_MIN*max H_ii) if the proximal step has not
 // halved during the last DAQP_PROX_STALL_ITERS outer iterations on an unchanged working set
-// (or on any working set after a failed inner problem, since eps has then been raised)
+// (or on any working set if eps has been raised)
 #define DAQP_PROX_STALL_ITERS 20
 #define DAQP_PROX_EPS_MIN 1e-9
-// Times that eps is increased further (by 10) if an inner problem still fails with DAQP_STATE_ROBUST
-#define DAQP_PROX_MAX_RAISES 2
-#define DAQP_PROX_CG_ITERS 60 // Maximum number of conjugate-gradient iterations in prox_face_step
+#define DAQP_PROX_MAX_RAISES 2 // Times eps is raised (by 10) if DAQP_STATE_ROBUST also fails
+#define DAQP_PROX_CG_ITERS 60 // Iteration limit in prox_face_step
 
 static int prox_project_step(DAQPWorkspace* work, c_float eps);
 static int prox_face_step(DAQPWorkspace* work, c_float eps);
@@ -72,8 +71,7 @@ int daqp_prox(DAQPWorkspace *work){
         work->prox_mask != NULL && work->n_prox < nx;
     c_float eps_max = eps, eps_min = eps, dx_stall = -1; // eps_min = eps: not lowered
     int rescaled = 0, raises = 0, recovered = 0;
-    int ws_unchanged = 0; // Number of outer iterations in a row with the same working set
-    // The robust mode is for proximal QPs (whose failure is not a proof of infeasibility)
+    int ws_unchanged = 0; // Outer iterations in a row with the same working set
     const int can_recover = !is_lp && !all_pd && op == NULL && work->avi == NULL;
     work->state &= ~DAQP_STATE_ROBUST;
     if(adaptive){
@@ -201,7 +199,7 @@ int daqp_prox(DAQPWorkspace *work){
             }
             // Solve again from the same center
             if(eps_new != eps) prox_rescale(work,eps,eps_new,0);
-            // Can be lowered again if the progress is slow, but not to the value that failed
+            // (stay above the value that failed)
             eps_min = 10*eps < eps_new ? 10*eps : eps_new;
             eps = eps_new;
             recovered = 1;
@@ -387,23 +385,20 @@ static int prox_project_step(DAQPWorkspace* work, c_float eps){
     return 1;
 }
 
-/* Minimize the QP, without the regularization, on the active face with conjugate gradients
- * preconditioned by the inner QP (prox_project). The first residual is -g = E*(x-xold), as in
- * prox_project_step. The step is stored as x-xold for prox_step; if a direction without
- * curvature is found, it is stored instead. Returns 0 if x-xold is left as is.
- * Requires n_active < n: the unused rows of L (at least 2n+1 elements) are used as scratch. */
+// Minimize the unregularized QP on the active face with CG, preconditioned by prox_project.
+// The step (or a direction without curvature) is stored as x-xold. Returns 0 if it is unchanged.
 static int prox_face_step(DAQPWorkspace* work, c_float eps){
     int i, j, k;
     const int n = work->n;
     const c_float* H = work->qp->H;
     c_float rz, rz0 = 0, rz_old = 1, php, pp, hmax = 0;
-    c_float *r = work->v, *hp = work->zldl, *y = work->xold, *z, *p; // (v is formed anew by daqp_prox)
+    c_float *r = work->v, *hp = work->zldl, *y = work->xold, *z, *p;
     if(work->sing_ind != DAQP_EMPTY_IND || H == NULL) return 0;
     for(i = 0; i < work->n_active; i++) if(DAQP_IS_SOFT(work->WS[i])) return 0;
     rz = prox_curvature_step(work);
     work->reuse_ind = 0;
-    if(rz < 0 || rz >= DAQP_INF) return 0; // x-xold is only rounding errors, or already a flat direction
-    z = work->L+DAQP_ARSUM(work->n_active);
+    if(rz < 0 || rz >= DAQP_INF) return 0; // Rounding errors, or already flat
+    z = work->L+DAQP_ARSUM(work->n_active); // Unused rows of L (2n+1 elements, since n_active < n)
     p = z+n;
     for(i = 0; i < n; i++){
         p[i] = 0;
@@ -425,7 +420,7 @@ static int prox_face_step(DAQPWorkspace* work, c_float eps){
             for(j = 0, hp[i] = 0; j < n; j++) hp[i] += H[(size_t)i*n+j]*p[j];
             php += p[i]*hp[i];
         }
-        if(php <= work->settings->zero_tol*hmax*pp){ // No curvature (unless p is only rounding errors)
+        if(php <= work->settings->zero_tol*hmax*pp){ // No curvature
             if(rz > 1e-8*rz0) for(i = 0; i < n; i++) y[i] = work->x[i]-p[i];
             break;
         }
@@ -438,7 +433,7 @@ static int prox_face_step(DAQPWorkspace* work, c_float eps){
     return 1;
 }
 
-// Smallest x-xold that is not only rounding errors in the multipliers (of the LDP)
+// Size of x-xold due to rounding errors in the multipliers
 static c_float prox_noise(const DAQPWorkspace* work, c_float eps){
     int i;
     c_float lam = 0;
@@ -634,7 +629,7 @@ static void prox_rescale(DAQPWorkspace* work, c_float eps, c_float eps_new, int 
 // In the constraints of the QP, q = S*lam_star gives sum q_i a_i = 0, and hence
 // max violation >= (-sum q_i b_i - sum_wrong |q_i| (bu_i-bl_i))/sum |q_i|, where the
 // sign of q_i is wrong for a violated b_i (only acceptable for two-sided constraints).
-// The gap also has to exceed what the rounding errors in sum q_i a_i = 0 give at the center xold
+// The gap also has to exceed the rounding errors in sum q_i a_i = 0 (at xold)
 static int prox_is_infeasible(DAQPWorkspace* work){
     int i, j, id, lower;
     const int n = work->n, ms = work->ms;
@@ -661,8 +656,7 @@ static int prox_is_infeasible(DAQPWorkspace* work){
     return wrong <= 1e-8*norm && gap > work->settings->primal_tol*norm && gap > noise;
 }
 
-// Whether the certificate holds despite its error r = M_W'*lam_star, for a u of the current size
-// (fval = |u|^2). Otherwise, it is only trusted if the problem cannot be solved in another way
+// Whether the certificate holds despite its error r = M_W'*lam_star (for the current |u|^2 = fval)
 static int prox_certified_direction(DAQPWorkspace* work){
     int i;
     c_float gap = 0, r2 = 0, *r = work->zldl;

@@ -725,7 +725,7 @@ int daqp_certified_dependency(DAQPWorkspace *work){
     return rmax <= work->settings->zero_tol*p1 || daqp_box_farkas(work, r, work->lam_star, 1);
 }
 
-// Rounding errors in the singular direction (in lam_star): eps*max|p|/min(D), at least zero_tol
+// Rounding errors in the singular direction lam_star (at least zero_tol)
 static c_float daqp_direction_noise(const DAQPWorkspace *work){
     int i;
     c_float pmax = 0, min_D = 1, tol;

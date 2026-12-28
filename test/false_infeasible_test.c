@@ -1,5 +1,4 @@
-// Feasible QPs with a singular Hessian and nearly dependent constraints of different scales, for which
-// rounding errors in singular directions used to give a false certificate of infeasibility (#306)
+// Feasible QPs with a singular Hessian and nearly dependent constraints (#306)
 #include "api.h"
 #include "constants.h"
 #include <stdio.h>
