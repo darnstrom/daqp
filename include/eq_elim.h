@@ -27,7 +27,7 @@ int daqp_eq_wanted(const DAQPWorkspace* work, const DAQPProblem* qp, const int m
 /*
  * Form or update the reduction of qp and the LDP of the reduced problem.
  * update_ldp forms the LDP of a problem that is in the workspace.
- * Returns DAQP_EQ_NOT_REDUCED if nothing can be eliminated, a negative exit
+ * Returns DAQP_EQ_NOT_REDUCED if nothing can be eliminated (or out of memory), a negative exit
  * flag if the equality constraints cannot be satisfied, and the return value
  * of update_ldp otherwise.
  */
@@ -39,7 +39,7 @@ int daqp_eq_update(DAQPWorkspace* work, DAQPProblem* qp, int mask,
 void daqp_eq_deactivate(DAQPWorkspace* work);
 
 // Swap the reduced problem into (install) or out of (restore) the workspace.
-// Install returns whether the reduced problem is installed.
+// Install returns whether the reduced problem is installed (DAQP_EXIT_MEMORY if out of memory).
 int daqp_eq_install(DAQPWorkspace* work);
 void daqp_eq_restore(DAQPWorkspace* work);
 

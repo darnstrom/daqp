@@ -24,6 +24,10 @@ void daqp_solve(DAQPResult *res, DAQPWorkspace *work){
         return;
     }
     reduced = daqp_eq_install(work);
+    if(reduced < 0){
+        res->exitflag = reduced;
+        return;
+    }
 #ifdef PROFILING
     DAQPtimer timer;
     tic(&timer);
@@ -542,6 +546,7 @@ void daqp_refresh_soft_weights(DAQPWorkspace *work){
     int i, rebuild = 0;
     // The working set is that of the reduced problem if equalities are eliminated
     const int reduced = daqp_eq_install(work);
+    if(reduced < 0) return; // Out of memory (the LDP is formed again before the next solve)
     // Only an active soft constraint makes the factorization stale.
     for(i = 0; i < work->n_active; i++)
         if(DAQP_IS_SOFT(work->WS[i])){
@@ -843,6 +848,7 @@ void daqp_dual_init_active(DAQPProblem* qp, c_float* lam){
 void daqp_set_primal_start(DAQPWorkspace* work, c_float* x){
     // x is given for the original problem, also if its equalities are eliminated
     const int reduced = daqp_eq_install(work);
+    if(reduced < 0) return; // Out of memory
     if(!(work->state & DAQP_STATE_UNCONSTRAINED)){
         int i;
         if(reduced) daqp_eq_set_primal_start(work,x);
