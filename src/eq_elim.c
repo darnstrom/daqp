@@ -486,8 +486,8 @@ static void eq_free_reduced_ldp(DAQPEqElim* eq){
     eq->rho_r = NULL;
 }
 
-// Storage of the LDP of the reduced problem (which has no simple bounds)
-static void eq_allocate_reduced_ldp(DAQPEqElim* eq, const int nb){
+// Storage of the LDP of the reduced problem (which has no simple bounds). Returns 0 if out of memory
+static int eq_allocate_reduced_ldp(DAQPEqElim* eq, const int nb){
     DAQPLDPData* d = &eq->other;
     const int nz = eq->nz, mr = eq->mr;
     eq_free_reduced_ldp(eq);
@@ -502,6 +502,10 @@ static void eq_allocate_reduced_ldp(DAQPEqElim* eq, const int nb){
     d->Rinv = (eq->qp.H != NULL) ? malloc(((size_t)nz*(nz+1)/2)*sizeof(c_float)) : NULL;
     d->v = (eq->qp.H != NULL || eq->qp.f != NULL) ? malloc(nz*sizeof(c_float)) : NULL;
     d->bin_ids = (nb > 0) ? malloc(nb*sizeof(int)) : NULL;
+    // (arrays of size zero can be NULL)
+    return (mr == 0 || (d->dupper && d->dlower && d->scaling && d->Mu && d->sense && (nz == 0 || d->M))) &&
+        (nz == 0 || ((eq->qp.H == NULL || d->Rinv) && ((eq->qp.H == NULL && eq->qp.f == NULL) || d->v))) &&
+        (nb == 0 || d->bin_ids);
 }
 
 static void eq_free_rhs_cache(DAQPEqElim* eq){
@@ -524,9 +528,9 @@ static void eq_free_reduction(DAQPEqElim* eq){
     eq->Hr = eq->fr = eq->Ar = eq->bur = eq->blr = NULL;
 }
 
-// Storage that only depends on the dimensions of the original problem
-static void eq_allocate_reduction(DAQPEqElim* eq, const int n, const int m, const int ms){
-    if(eq->V != NULL && eq->n == n && eq->m == m && eq->ms == ms) return;
+// Storage that only depends on the dimensions of the original problem. Returns 0 if out of memory
+static int eq_allocate_reduction(DAQPEqElim* eq, const int n, const int m, const int ms){
+    if(eq->V != NULL && eq->n == n && eq->m == m && eq->ms == ms) return 1;
     eq_free_reduction(eq);
     eq->n = n; eq->m = m; eq->ms = ms;
     eq->eq_ids = malloc(m*sizeof(int));
@@ -542,6 +546,8 @@ static void eq_allocate_reduction(DAQPEqElim* eq, const int n, const int m, cons
     eq->bur = malloc(m*sizeof(c_float));
     eq->blr = malloc(m*sizeof(c_float));
     eq->sr = malloc(m*sizeof(int));
+    return eq->eq_ids && eq->cand_ids && eq->keep && eq->drop_ids && eq->V && eq->tau && eq->s_eq &&
+        eq->R && eq->xp && eq->tmp && eq->bur && eq->blr && eq->sr;
 }
 
 /* ---------------------------------------------------------------------------
@@ -554,13 +560,15 @@ static void eq_allocate_reduction(DAQPEqElim* eq, const int n, const int m, cons
  * whole panel at once, after which the panel is factorized column by column.
  * Candidates that are (numerically) linearly dependent on the ones before are
  * not eliminated; they are kept as constraints, which the equalities imply.
+ * Returns 0 if out of memory.
  */
-static DAQP_NOINLINE void eq_build_qr(DAQPEqElim* eq, const DAQPProblem* qp, const c_float zero_tol){
+static DAQP_NOINLINE int eq_build_qr(DAQPEqElim* eq, const DAQPProblem* qp, const c_float zero_tol){
     const int n = eq->n, ms = eq->ms;
     const c_float tol = sqrt(zero_tol);
     c_float* panel = malloc(4*(size_t)n*sizeof(c_float));
     c_float pn[4];
     int c, i, p, q, neq = 0;
+    if(panel == NULL) return 0;
     for(c = 0; c < eq->ncand && neq < n; c += 4){
         const int cnt = (eq->ncand-c < 4) ? eq->ncand-c : 4, k0 = neq;
         for(p = 0; p < cnt; p++){
@@ -594,6 +602,7 @@ static DAQP_NOINLINE void eq_build_qr(DAQPEqElim* eq, const DAQPProblem* qp, con
     }
     free(panel);
     eq->neq = neq;
+    return 1;
 }
 
 // Symmetric part of an asymmetric Hessian (AVI) is not what the reduction needs
@@ -616,13 +625,14 @@ static int eq_is_symmetric(const DAQPProblem* qp, const c_float zero_tol){
 
 // Split Z (n x nz) into [Z1 Z2], with Z2 zero in the rows cid (the variables
 // with curvature), so that H*Z2 = 0 exactly. Forms Hr = blockdiag(Z1'HZ1, 0)
-// and returns the dimension of Z1
+// and returns the dimension of Z1 (-1 if out of memory)
 static DAQP_NOINLINE int eq_split_flat(const DAQPProblem* qp, c_float* Z, const int n,
         const int nz, const int* cid, const int nc, const c_float zero_tol, c_float* Hr){
     const c_float tol = sqrt(zero_tol);
     c_float *Y = calloc((size_t)nc*nz+1,sizeof(c_float)), *tau = calloc(nc+1,sizeof(c_float));
     c_float *Zr = malloc((size_t)n*nz*sizeof(c_float)), *G;
     int i, j, k, c, r = 0;
+    if(Y == NULL || tau == NULL || Zr == NULL){ free(Y); free(tau); free(Zr); return -1; }
 
     // Householder QR of Z_C' (the rows cid of Z), with its rank r
     for(c = 0; c < nc && r < nz; c++){
@@ -652,6 +662,7 @@ static DAQP_NOINLINE int eq_split_flat(const DAQPProblem* qp, c_float* Z, const 
     // Hr = blockdiag(Z1_C' H_CC Z1_C, 0), with G = H_CC Z1_C (nc x r)
     for(i = 0; i < nz*nz; i++) Hr[i] = 0;
     G = malloc(((size_t)nc*r+1)*sizeof(c_float));
+    if(G == NULL){ free(Y); free(tau); free(Zr); return -1; }
     for(c = 0; c < nc; c++){
         const c_float* Hc = qp->H+(size_t)cid[c]*n;
         for(j = 0; j < r; j++){
@@ -672,7 +683,8 @@ static DAQP_NOINLINE int eq_split_flat(const DAQPProblem* qp, c_float* Z, const 
 
 /*
  * Form the reduction of qp: the factorizations, the reduced constraints and the
- * storage of the reduced problem. Returns 0 if nothing can be eliminated, or if
+ * storage of the reduced problem. Returns 0 if nothing can be eliminated, if out
+ * of memory (the full problem, which is already allocated, is then solved), or if
  * a soft constraint would be left out: it only has to be consistent with the
  * equalities then, which would make it hard.
  */
@@ -683,11 +695,11 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
     int i, j, k, c, neq, nz, mI = 0, mtot, mr, nb = 0;
     int use_twoside = 0, use_refl = 0, symmetric = 1, split = 0, nc = 0;
     const int factored = qp->H != NULL && qp->problem_type == 2;
-    int *gen_ids, *cid = NULL;
+    int *gen_ids = NULL, *cid = NULL;
     c_float* L = NULL;
     const c_float* Z;
 
-    eq_allocate_reduction(eq,n,m,ms);
+    if(!eq_allocate_reduction(eq,n,m,ms)) return 0;
     eq_free_rhs_cache(eq); // Formed for the previous reduction
     eq->active = 0;
     if(work->bnb != NULL) work->bnb->n_root_WS = 0; // Refers to other constraints
@@ -707,19 +719,21 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
             if(eq_hess_diag(qp,i) <= zero_tol*scale) eq->metric = 0;
         if(eq->metric){
             if(eq->dsq == NULL) eq->dsq = malloc(n*sizeof(c_float));
+            if(eq->dsq == NULL) return 0;
             for(i = 0; i < n; i++) eq->dsq[i] = 1/sqrt(eq_hess_diag(qp,i));
         }
     }
     if(qp->H != NULL && !eq->metric && qp->problem_type == 1)
         symmetric = eq_is_symmetric(qp,zero_tol);
 
-    eq_build_qr(eq,qp,zero_tol);
+    if(!eq_build_qr(eq,qp,zero_tol)) return 0;
     neq = eq->neq;
     if(neq == 0) return 0; // Nothing eliminated
     nz = eq->nz = n-neq;
 
     // The general constraints that are kept (dependent equalities included)
     gen_ids = malloc((m-ms)*sizeof(int));
+    if(gen_ids == NULL) return 0;
     for(i = ms, k = 0; i < m; i++){
         if(k < neq && eq->eq_ids[k] == i){ k++; continue; }
         gen_ids[mI++] = i;
@@ -748,8 +762,7 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
         eq->qp.sense = eq->sr;
         eq->qp.nh = 1;
         eq->qp.problem_type = factored ? 0 : qp->problem_type;
-        eq_allocate_reduced_ldp(eq,0);
-        return 1;
+        return eq->W != NULL && eq_allocate_reduced_ldp(eq,0);
     }
 
     /*
@@ -775,6 +788,7 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
     // Variables with curvature (nonzero rows of H), for eq_split_flat
     if(qp->H != NULL && !eq->metric && symmetric && !factored){
         cid = malloc(n*sizeof(int));
+        if(cid == NULL) goto out_of_memory;
         for(i = 0; i < n; i++){
             const c_float* Hi = qp->H+(size_t)i*n;
             for(j = 0; j < n; j++) if(Hi[j] != 0 || qp->H[(size_t)j*n+i] != 0) break;
@@ -796,18 +810,21 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
     else if(eq->metric) eq->path = DAQP_EQ_PATH_LDP;
     else{
         eq->Hr = malloc((size_t)nz*nz*sizeof(c_float));
+        if(eq->Hr == NULL) goto out_of_memory;
         if(factored){
             c_float* RZ = malloc((size_t)n*nz*sizeof(c_float)); // Column j = R z_j
+            if(RZ == NULL) goto out_of_memory;
             eq_triu_times(qp->H,n,Z,nz,RZ);
             eq_gemm_tn(n,nz,nz,RZ,n,RZ,n,eq->Hr,nz,1); // Z'HZ = (RZ)'(RZ)
             free(RZ);
         }
         else if(split){
-            eq_split_flat(qp,(c_float*)Z,n,nz,cid,nc,zero_tol,eq->Hr);
+            if(eq_split_flat(qp,(c_float*)Z,n,nz,cid,nc,zero_tol,eq->Hr) < 0) goto out_of_memory;
             use_refl = 0; // The rows (A Q)_2 refer to the unsplit Z
         }
         else if(use_twoside){
             c_float* B = malloc(((size_t)n*n+3*n)*sizeof(c_float));
+            if(B == NULL) goto out_of_memory;
             for(i = 0; i < n*n; i++) B[i] = qp->H[i];
             if(symmetric) eq_twoside(B,n,eq->V,eq->tau,neq,eq->tmp);
             else eq_twoside_gen(B,n,eq->V,eq->tau,neq,B+(size_t)n*n);
@@ -819,6 +836,7 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
         }
         else{
             c_float* HZ = malloc((size_t)n*nz*sizeof(c_float)); // Column j = H z_j
+            if(HZ == NULL) goto out_of_memory;
             eq_gemm_tn(n,nz,n,Z,n,qp->H,n,HZ,n,0); // (Z'H')_{ji} = (H Z)_{ij}
             eq_gemm_tn(n,nz,nz,Z,n,HZ,n,eq->Hr,nz,symmetric);
             free(HZ);
@@ -826,6 +844,7 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
         eq->path = DAQP_EQ_PATH_QP;
         if(symmetric){
             L = malloc((size_t)nz*nz*sizeof(c_float));
+            if(L == NULL) goto out_of_memory;
             for(i = 0; i < nz*nz; i++) L[i] = eq->Hr[i];
             if(eq_chol(L,nz,zero_tol)) eq->path = DAQP_EQ_PATH_LDP;
             else{ free(L); L = NULL; }
@@ -835,6 +854,7 @@ static int eq_build_reduction(DAQPWorkspace* work, DAQPProblem* qp){
     // W (row major): H^{-1/2} Z, Z L^{-T}, or Z
     free(eq->W);
     eq->W = malloc((size_t)n*nz*sizeof(c_float));
+    if(eq->W == NULL) goto out_of_memory;
 form_W:
     for(i = 0; i < n; i++){
         c_float* Wi = eq->W+(size_t)i*nz;
@@ -861,16 +881,20 @@ form_W:
         }
     }
     if(eq->path == DAQP_EQ_PATH_LDP){
-        if(eq->Hr == NULL) eq->Hr = calloc((size_t)nz*nz,sizeof(c_float));
+        if(eq->Hr == NULL){
+            eq->Hr = calloc((size_t)nz*nz,sizeof(c_float));
+            if(eq->Hr == NULL) goto out_of_memory;
+        }
         else for(i = 0; i < nz*nz; i++) eq->Hr[i] = 0;
         for(i = 0; i < nz; i++) eq->Hr[(size_t)i*nz+i] = 1;
     }
-    else eq->fr = malloc(nz*sizeof(c_float));
+    else if((eq->fr = malloc(nz*sizeof(c_float))) == NULL) goto out_of_memory;
 
     // Reduced constraints: rows of W for the simple bounds, then A_I W
     mtot = ms+mI;
     free(eq->Ar);
     eq->Ar = malloc((size_t)mtot*nz*sizeof(c_float));
+    if(eq->Ar == NULL && mtot > 0) goto out_of_memory;
     for(i = 0; i < ms; i++)
         for(j = 0; j < nz; j++) eq->Ar[(size_t)i*nz+j] = eq->W[(size_t)i*nz+j];
     if(mI > 0){
@@ -878,6 +902,7 @@ form_W:
         if(!use_refl) eq_rows_times_W(qp->A,gen_ids,ms,mI,n,eq->W,nz,AI);
         else{
             c_float* Ak = malloc((size_t)mI*n*sizeof(c_float));
+            if(Ak == NULL) goto out_of_memory;
             for(i = 0; i < mI; i++){
                 const c_float* a = qp->A+(size_t)(gen_ids[i]-ms)*n;
                 c_float* dst = Ak+(size_t)i*n;
@@ -929,8 +954,11 @@ form_W:
     eq->qp.nh = 1;
     eq->qp.problem_type = factored ? 0 : qp->problem_type; // Z'HZ is not factored
 
-    eq_allocate_reduced_ldp(eq,nb);
-    return 1;
+    return eq_allocate_reduced_ldp(eq,nb);
+
+out_of_memory: // (what eq holds is freed by daqp_eq_deactivate)
+    free(L); free(cid); free(gen_ids);
+    return 0;
 }
 
 // Value of equality k (the upper bound, unless it is active at its lower one)
@@ -942,7 +970,7 @@ static c_float eq_value(const DAQPWorkspace* work, const DAQPProblem* qp, const 
  * Response of xp to a unit right-hand side of eliminated equality k (in
  * PATH_LDP): y = Q1 R^{-T} e_k s_k (scaled by H^{-1/2} in the metric case) is
  * moved to the minimizer y - W W'H y, and H xp_k and the shifts -a_c xp_k of
- * the bounds of the kept constraints follow.
+ * the bounds of the kept constraints follow. Returns NULL if out of memory.
  */
 static const c_float* eq_rhs_column(DAQPEqElim* eq, const DAQPProblem* qp, const int k){
     const int n = eq->n, ms = eq->ms, neq = eq->neq, nz = eq->nz, mr = eq->mr;
@@ -950,10 +978,12 @@ static const c_float* eq_rhs_column(DAQPEqElim* eq, const DAQPProblem* qp, const
     int i, j, c;
     if(eq->cols == NULL){
         eq->cols = calloc(neq,sizeof(c_float*));
+        if(eq->cols == NULL) return NULL;
         eq->ncols = neq;
     }
     if(eq->cols[k] != NULL) return eq->cols[k];
     col = malloc((2*(size_t)n+mr)*sizeof(c_float));
+    if(col == NULL) return NULL;
     xk = col; hk = col+n; dk = col+2*n;
     // R'y = s_k e_k, forward substitution from k
     for(i = 0; i < n; i++) xk[i] = 0;
@@ -984,8 +1014,8 @@ static const c_float* eq_rhs_column(DAQPEqElim* eq, const DAQPProblem* qp, const
     return col;
 }
 
-// Response of xp to f (PATH_LDP): xf = -W W'f, gf = H xf + f, df = -A xf
-static void eq_rhs_f(DAQPEqElim* eq, const DAQPProblem* qp){
+// Response of xp to f (PATH_LDP): xf = -W W'f, gf = H xf + f, df = -A xf. Returns 0 if out of memory
+static int eq_rhs_f(DAQPEqElim* eq, const DAQPProblem* qp){
     const int n = eq->n, nz = eq->nz, mr = eq->mr;
     c_float* t = eq->tmp+2*n;
     int i, j, c;
@@ -994,6 +1024,10 @@ static void eq_rhs_f(DAQPEqElim* eq, const DAQPProblem* qp){
         eq->gf = malloc(n*sizeof(c_float));
         eq->df = malloc(mr*sizeof(c_float));
         eq->sh = malloc(mr*sizeof(c_float));
+        if(!eq->xf || !eq->gf || (mr > 0 && (!eq->df || !eq->sh))){
+            eq_free_rhs_cache(eq);
+            return 0;
+        }
     }
     for(j = 0; j < nz; j++) t[j] = 0;
     if(qp->f != NULL)
@@ -1009,6 +1043,7 @@ static void eq_rhs_f(DAQPEqElim* eq, const DAQPProblem* qp){
     // -a_c xf = a_c W W'f = Ar_c W'f (and the rows of W for the simple bounds)
     for(c = 0; c < mr; c++) eq->df[c] = eq_dot(eq->Ar+(size_t)c*nz,t,nz);
     eq->f_valid = 1;
+    return 1;
 }
 
 /*
@@ -1040,13 +1075,17 @@ static int eq_reduce_rhs(DAQPWorkspace* work, DAQPProblem* qp, const int warm){
     const int n = eq->n, ms = eq->ms, neq = eq->neq, nz = eq->nz, mr = eq->mr;
     const c_float primal_tol = work->settings->primal_tol;
     c_float *y = eq->tmp, *g = eq->tmp+n, *fz = eq->tmp+2*n;
-    int i, j, k, c, nnz = 0;
+    int i, j, k, c, nnz = 0, use_cache = 0;
 
-    if(warm && eq->path == DAQP_EQ_PATH_LDP)
+    if(warm && eq->path == DAQP_EQ_PATH_LDP){
         for(k = 0; k < neq; k++) if(eq_value(work,qp,eq->eq_ids[k]) != 0) nnz++;
+        // Form the responses (without memory for them, xp is formed as in a cold start)
+        use_cache = 4*nnz <= neq && (eq->f_valid || eq_rhs_f(eq,qp));
+        for(k = 0; k < neq && use_cache; k++)
+            if(eq_value(work,qp,eq->eq_ids[k]) != 0) use_cache = eq_rhs_column(eq,qp,k) != NULL;
+    }
 
-    if(warm && eq->path == DAQP_EQ_PATH_LDP && 4*nnz <= neq){
-        if(!eq->f_valid) eq_rhs_f(eq,qp);
+    if(use_cache){
         for(i = 0; i < n; i++){ eq->xp[i] = eq->xf[i]; g[i] = eq->gf[i]; }
         for(c = 0; c < mr; c++) eq->sh[c] = eq->df[c];
         for(k = 0; k < neq; k++){
@@ -1174,6 +1213,10 @@ int daqp_eq_install(DAQPWorkspace* work){
     if(work->rho_ls != NULL){
         const int mr = eq->mr;
         if(eq->rho_r == NULL) eq->rho_r = malloc(4*(size_t)mr*sizeof(c_float));
+        if(eq->rho_r == NULL && mr > 0){ // The next solve starts by forming the LDP again
+            work->state |= DAQP_UPDATE_M | DAQP_STATE_UPDATE_FAILED;
+            return DAQP_EXIT_MEMORY;
+        }
         d->rho_ls = eq->rho_r;
         d->rho_us = eq->rho_r+mr;
         d->w_ls = eq->rho_r+2*mr;
@@ -1218,6 +1261,7 @@ int daqp_eq_update(DAQPWorkspace* work, DAQPProblem* qp, int mask,
 
     daqp_eq_restore(work);
     if(work->eq == NULL) work->eq = calloc(1,sizeof(DAQPEqElim));
+    if(work->eq == NULL) return DAQP_EQ_NOT_REDUCED;
     eq = work->eq;
 
     rebuild = !eq->active || (mask&(DAQP_UPDATE_Rinv+DAQP_UPDATE_M)) ||
@@ -1261,7 +1305,10 @@ int daqp_eq_update(DAQPWorkspace* work, DAQPProblem* qp, int mask,
     }
     eq->error = 0;
 
-    daqp_eq_install(work);
+    if(daqp_eq_install(work) < 0){
+        daqp_eq_deactivate(work);
+        return DAQP_EQ_NOT_REDUCED;
+    }
     flag = update_ldp(mask_r,work,&eq->qp);
     // BnB regularizes a singular Hessian relative to the simple bounds, which
     // the reduced problem lacks (they are general constraints there), so the

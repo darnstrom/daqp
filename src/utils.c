@@ -216,7 +216,7 @@ static int daqp_update_ldp_core(int mask, DAQPWorkspace *work, DAQPProblem* qp){
         if(work->avi == NULL)
             error_flag = daqp_update_R(work, qp->H, qp->problem_type==2 ? 1 : 0, 1);
         else{
-            daqp_update_avi(work->avi,qp,work->settings->zero_tol);
+            if(daqp_update_avi(work->avi,qp,work->settings->zero_tol) == DAQP_EXIT_MEMORY) return DAQP_EXIT_MEMORY;
             if(work->avi->is_symmetric){
                 error_flag = daqp_update_Rinv(work,qp->H,0);
             }
@@ -266,7 +266,7 @@ static int daqp_update_ldp_core(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     // Update M
     if(mask&DAQP_UPDATE_Rinv||mask&DAQP_UPDATE_M){
         if(is_asym_avi && !(mask&DAQP_UPDATE_Rinv)) // A changed (H: in daqp_update_avi)
-            daqp_avi_reset_kkt_cache(work->avi, work->n, work->m);
+            if(daqp_avi_reset_kkt_cache(work->avi, work->n, work->m) < 0) return DAQP_EXIT_MEMORY;
         error_flag = daqp_update_M(work,qp->A);
         if(error_flag<0) return error_flag;
         do_activate = 1; // daqp_update_M cleared the working set
@@ -296,7 +296,7 @@ static int daqp_update_ldp_core(int mask, DAQPWorkspace *work, DAQPProblem* qp){
 
     // Update hierarchy
     if(mask&DAQP_UPDATE_hierarchy)
-        if(daqp_set_hierarchy(work,qp->break_points,qp->nh) < 0) return DAQP_EXIT_UNSUPPORTED;
+        if(daqp_set_hierarchy(work,qp->break_points,qp->nh) < 0) return DAQP_EXIT_MEMORY;
 
     // Hierarchies not allowed for prox + avi
     if(DAQP_IS_HIERARCHICAL(work) &&
@@ -970,7 +970,7 @@ void free_daqp_hierarchy(DAQPWorkspace *work){
 }
 
 // Invalidate the AVI KKT caches (H^{-1}A', factors of S); (re)allocate if grown
-void daqp_avi_reset_kkt_cache(DAQPAVI* avi, const int n, const int m){
+int daqp_avi_reset_kkt_cache(DAQPAVI* avi, const int n, const int m){
     int i;
     if(m > avi->HinvAT_m || n > avi->HinvAT_n){
         free(avi->HinvAT);
@@ -979,9 +979,14 @@ void daqp_avi_reset_kkt_cache(DAQPAVI* avi, const int n, const int m){
         avi->HinvAT_valid = malloc(m*sizeof(int));
         avi->HinvAT_m = m;
         avi->HinvAT_n = n;
+        if(m > 0 && (avi->HinvAT == NULL || avi->HinvAT_valid == NULL)){
+            avi->HinvAT_m = avi->HinvAT_n = 0; // Allocate again the next time
+            return DAQP_EXIT_MEMORY;
+        }
     }
     for(i = 0; i < m; i++) avi->HinvAT_valid[i] = 0;
     avi->kkt_nAS = -1;
+    return 1;
 }
 
 // x = -H^{-1}f. For a singular H, by the proximal refinement x <-- -(H+eps*I)^{-1}(f-eps*x)
@@ -1057,7 +1062,7 @@ int daqp_update_avi(DAQPAVI* avi, DAQPProblem* p, c_float zero_tol){
 
     // Detect possible problematic rho from LU pivots
     int lu_status = daqp_lu(avi->LU_H, avi->P_H, n);
-    daqp_avi_reset_kkt_cache(avi, n, p->m); // LU_H changed
+    if(daqp_avi_reset_kkt_cache(avi, n, p->m) < 0) return DAQP_EXIT_MEMORY; // LU_H changed
     for(i = 0; lu_status == 0 && i < n; i++)
         if(fabs(avi->LU_H[i*n+i]) < 1e-10*sqrt(fro_norm_sq)) lu_status = -1;
     avi->eps_kkt = 0;

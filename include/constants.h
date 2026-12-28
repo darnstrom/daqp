@@ -129,6 +129,7 @@ extern "C" {
 #define DAQP_EXIT_OVERDETERMINED_INITIAL -6
 #define DAQP_EXIT_TIMELIMIT -7
 #define DAQP_EXIT_UNSUPPORTED -8
+#define DAQP_EXIT_MEMORY -9 // An allocation failed
 
 // UPDATE LDP MASKS
 #define DAQP_UPDATE_Rinv 1
