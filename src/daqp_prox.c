@@ -15,6 +15,7 @@
 #define DAQP_PROX_EPS_MIN 1e-9
 #define DAQP_PROX_MAX_RAISES 2 // Times eps is raised (by 10) if DAQP_STATE_ROBUST also fails
 #define DAQP_PROX_CG_ITERS 60 // Iteration limit in prox_face_step
+#define DAQP_PROX_LEAVE_TOL 1e-3 // Relative tolerance in prox_leaves_face
 
 static int prox_project_step(DAQPWorkspace* work, c_float eps);
 static int prox_face_step(DAQPWorkspace* work, c_float eps);
@@ -502,6 +503,33 @@ static int prox_blocking_constraint(DAQPWorkspace* work, c_float* s, int* lower)
     return ind;
 }
 
+// Whether d = x-x_old (in xldl) violates an active constraint by more than rounding
+// errors in d. This happens if x is (almost) optimal: a long step along an earlier d
+// has moved the center slightly off the active face, and d only moves it back
+static int prox_leaves_face(const DAQPWorkspace* work){
+    int i, j;
+    const int n = work->n, ms = work->ms;
+    const c_float* d = work->xldl;
+    c_float dmax = 0;
+    for(j = 0; j < n; j++) dmax = fmax(dmax,fabs(d[j]));
+    for(i = 0; i < work->n_active; i++){
+        const int id = work->WS[i];
+        c_float ad = 0, norm = 1;
+        if(id < ms) ad = d[id];
+        else{
+            const c_float* a = work->qp->A+(size_t)(id-ms)*n;
+            for(j = 0, norm = 0; j < n; j++){
+                ad += a[j]*d[j];
+                norm += fabs(a[j]);
+            }
+        }
+        if(DAQP_IS_IMMUTABLE(id)) ad = fabs(ad);
+        else if(DAQP_IS_LOWER(id)) ad = -ad;
+        if(ad > DAQP_PROX_LEAVE_TOL*norm*dmax) return 1;
+    }
+    return 0;
+}
+
 /* --------------------------------------------------------------------------
  * prox_step  --  step along the latest proximal step d = x - x_old
  *
@@ -525,6 +553,8 @@ static int prox_step(DAQPWorkspace* work, c_float* s_prev, c_float eps, int proj
             *s_prev = (s_exact < DAQP_INF) ? s_exact : -1;
             first = 0;
         }
+        // Neither a certificate of unboundedness nor safe for a long step
+        if(null_direction && prox_leaves_face(work)) break;
         ind = prox_blocking_constraint(work,&s,&lower);
         // Roundoff in a projected direction is amplified by a long step.
         // Keep the inner iterate if the step would leave the active face.
