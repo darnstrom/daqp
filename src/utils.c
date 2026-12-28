@@ -46,7 +46,7 @@ static int daqp_form_R(DAQPWorkspace *work, const c_float *H, int is_factored,
     for(i = 0, disp = 0; i < n; disp += n-i, i++){
         c_float pivot = R[disp];
         for(k = 0, disp2 = i; k < i; k++, disp2 += n-k) pivot -= R[disp2]*R[disp2];
-        if(pivot <= zero_tol) return 0;
+        if(pivot <= 0) return 0; // daqp_update_R checks the relative size
         if(pivot < *min_pivot && (regularize_all || work->n_prox == 0 || !work->prox_mask[i]))
             *min_pivot = pivot;
         if(pivot > *max_pivot) *max_pivot = pivot;
@@ -88,7 +88,7 @@ static void daqp_invert_R(DAQPWorkspace *work){
 }
 
 // Largest magnitude of the diagonal of the n x n matrix H
-static c_float daqp_max_abs_diag(const c_float *H, const int n){
+c_float daqp_max_abs_diag(const c_float *H, const int n){
     int i;
     c_float scale = 0.0;
     for(i = 0; i < n; i++){
@@ -396,7 +396,8 @@ static int daqp_update_R(DAQPWorkspace *work, const c_float* H, int is_factored,
     c_float eps = work->settings->eps_prox;
     c_float zero_tol = work->settings->zero_tol;
     c_float factor_tol = zero_tol;
-    c_float hessian_scale = 0.0;
+    const c_float hessian_scale = (H == NULL || is_factored) ? 0.0 : daqp_max_abs_diag(H,n);
+    const c_float diag_tol = (hessian_scale > 0 && hessian_scale < 1) ? zero_tol*hessian_scale : zero_tol;
     int regularize_all = 0;
     int regularization_tries = 0;
 
@@ -425,11 +426,9 @@ static int daqp_update_R(DAQPWorkspace *work, const c_float* H, int is_factored,
     for(i = 0, disp = 0; i < n && is_diagonal; disp += n-i, i++){
         const c_float *Hi = is_factored ? H+disp : H+i*n+i; // H[i,i:n]
         for(j = 1; j < n-i; j++){
-            if(Hi[j] > zero_tol || Hi[j] < -zero_tol){ is_diagonal = 0; break; }
+            if(Hi[j] > diag_tol || Hi[j] < -diag_tol){ is_diagonal = 0; break; }
         }
     }
-    if(!is_factored && (is_diagonal || force_prox))
-        hessian_scale = daqp_max_abs_diag(H,n);
 
     if(force_prox){
         eps = proximal_regularization_scaled(work, hessian_scale);
@@ -482,7 +481,6 @@ static int daqp_update_R(DAQPWorkspace *work, const c_float* H, int is_factored,
     if(work->RinvD != NULL){ work->Rinv = work->RinvD; work->RinvD = NULL; }
     if(!is_factored && !regularize_all && work->prox_mask != NULL && work->avi == NULL){
         // Zero rows of H are decoupled => regularize only them (semi-proximal)
-        hessian_scale = daqp_max_abs_diag(H,n);
         for(i = 0; i < n; i++){
             if(H[i*n+i] != 0) continue;
             for(j = 0; j < n && H[i*n+j] == 0 && H[j*n+i] == 0; j++);

@@ -408,7 +408,7 @@ static int eq_count_candidates(const DAQPWorkspace* work, const DAQPProblem* qp)
     return n_eq;
 }
 
-static int eq_is_diagonal(const DAQPProblem* qp, const c_float zero_tol){
+static int eq_is_diagonal(const DAQPProblem* qp, c_float zero_tol){
     int i, j;
     const int n = qp->n;
     if(qp->H == NULL) return 0;
@@ -420,6 +420,8 @@ static int eq_is_diagonal(const DAQPProblem* qp, const c_float zero_tol){
         }
         return 1;
     }
+    const c_float scale = daqp_max_abs_diag(qp->H,n); // As in daqp_update_R
+    if(scale > 0 && scale < 1) zero_tol *= scale;
     for(i = 0; i < n; i++)
         for(j = 0; j < n; j++)
             if(i != j && (qp->H[(size_t)i*n+j] > zero_tol || qp->H[(size_t)i*n+j] < -zero_tol))
