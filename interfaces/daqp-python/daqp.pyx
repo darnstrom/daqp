@@ -173,9 +173,22 @@ def solve(double[:, :] H, double[:] f, double[:, :] A,
     cdef int nh = break_points.shape[0]
     cdef int problem_type = 1 if is_avi else 0
 
-    # Ensure A is C-contiguous; only copy if necessary (common case is free)
+    # The C code reads the arrays without strides, so ensure that they are
+    # C-contiguous; only copy if necessary (common case is free)
+    if H is not None and not H.is_c_contig():
+        H = np.ascontiguousarray(H)
+    if f is not None and not f.is_c_contig():
+        f = np.ascontiguousarray(f)
     if not A.is_c_contig():
         A = np.ascontiguousarray(A)
+    if not bupper.is_c_contig():
+        bupper = np.ascontiguousarray(bupper)
+    if blower is not None and not blower.is_c_contig():
+        blower = np.ascontiguousarray(blower)
+    if sense is not None and not sense.is_c_contig():
+        sense = np.ascontiguousarray(sense)
+    if not break_points.is_c_contig():
+        break_points = np.ascontiguousarray(break_points)
 
     # By default, set lower bounds to -inf and interpret constraints as inequalities
     if blower is None:
@@ -712,6 +725,8 @@ def minrep(double[:,:] A, double[:] b):
     # Setup problem
     cdef int n,m,ms
     A = np.ascontiguousarray(A)
+    if not b.is_c_contig():
+        b = np.ascontiguousarray(b)
     mA, n = np.shape(A)
     m = np.size(b)
     ms = m-mA
