@@ -443,7 +443,8 @@ int daqp_remove_blocking(DAQPWorkspace *work){
         alpha_cand = (target-y)/p;
         if(target != 0 && alpha_cand < 0) alpha_cand = 0;
         // (Ties are broken by least index, so that slack switches cannot cycle)
-        if(alpha_cand < alpha || (alpha_cand == alpha && ind < work->WS[rm_ind])){
+        if(alpha_cand < alpha ||
+                (alpha_cand == alpha && rm_ind != DAQP_EMPTY_IND && ind < work->WS[rm_ind])){
             alpha = alpha_cand;
             rm_ind = i;
             rm_target = target;
