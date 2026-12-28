@@ -14,13 +14,14 @@ static inline c_float daqp_soft_rho(DAQPWorkspace *work, const int id){
 #ifdef DAQP_SOFT_WEIGHTS
     if(work->rho_ls != NULL){
         const c_float rho = DAQP_IS_LOWER(id) ? work->rho_ls[id] : work->rho_us[id];
+        if(rho >= DAQP_INF) return DAQP_INF; // (might be infinite)
         if(rho != 0)
             return work->scaling ? rho*work->scaling[id]*work->scaling[id] : rho;
     }
 #else
     (void)id;
 #endif
-    return work->settings->rho_soft;
+    return work->settings->rho_soft < DAQP_INF ? work->settings->rho_soft : DAQP_INF;
 }
 
 // Linear weight of the active side of constraint id, i.e. what the multiplier
@@ -38,6 +39,8 @@ static inline c_float daqp_soft_w(DAQPWorkspace *work, const int id){
     return work->settings->w_soft;
 }
 
+// Purely linear penalty (rho >= DAQP_INF): a free slack fixes |lam| at w, and is given by u instead of lam
+#define DAQP_IS_LINEAR(id) (DAQP_IS_SOFT(id) && daqp_soft_rho(work,id) >= DAQP_INF)
 void daqp_remove_constraint(DAQPWorkspace* work, const int rm_ind);
 void daqp_add_constraint(DAQPWorkspace *work, const int add_ind, c_float lam);
 void daqp_compute_primal_and_fval(DAQPWorkspace *work);

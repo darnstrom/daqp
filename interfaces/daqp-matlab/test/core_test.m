@@ -446,5 +446,24 @@ classdef core_test < matlab.unittest.TestCase
             % sense must be unchanged
             testCase.verifyEqual(sense, sense_before);
         end
+
+        function introduce_f_in_update(testCase)
+            H = eye(2);
+            f = [0.5; -0.25];
+            A = [1 1];
+            bupper = ones(3,1);
+            blower = -ones(3,1);
+            sense = zeros(3,1,'int32');
+
+            d = daqp();
+            d.setup(H,[],A,bupper,blower,sense);
+            [x,~,exitflag] = d.solve();
+            testCase.verifyEqual(exitflag,int32(1));
+            testCase.verifyLessThan(norm(x),1e-8);
+            testCase.verifyEqual(d.update([],f,[],[],[],[]),0);
+            [x,~,exitflag] = d.solve();
+            testCase.verifyEqual(exitflag,int32(1));
+            testCase.verifyLessThan(norm(x+f),1e-8);
+        end
     end
 end

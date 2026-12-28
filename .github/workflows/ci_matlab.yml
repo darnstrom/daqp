@@ -3,14 +3,25 @@ on:
   pull_request:
     branches:
       - master
-    paths-ignore:
-      - "docs/**"
+    # No path filter: this is a required check, and a required check that is
+    # filtered out stays pending and blocks the merge
   push:
     branches:
       - master
-    tags: "*"
-    paths-ignore:
-      - "docs/**"
+    paths:
+      - "src/**"
+      - "include/**"
+      - "codegen/**"
+      - "CMakeLists.txt"
+      - "interfaces/daqp-matlab/**"
+      - ".github/workflows/ci_matlab.yml"
+      - "!src/multistage.c"
+      - "!include/multistage.h"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   my-job:
     name: Make and run tests in MATLAB

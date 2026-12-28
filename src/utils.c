@@ -339,6 +339,13 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
         if(qp->sense == NULL) for(i = 0; i < qp->m; i++) work->sense[i] = 0;
         else for(i = 0; i < qp->m; i++) work->sense[i] = qp->sense[i];
     }
+    // The type of problem (feasibility/LP/QP) is fixed at setup, where Rinv and v are allocated
+    mask |= work->state & DAQP_STATE_PENDING; // Include what a failed update left out
+    if((mask&DAQP_UPDATE_Rinv && (qp->H != NULL) != (work->Rinv != NULL || work->RinvD != NULL)) ||
+            (mask&DAQP_UPDATE_v && (qp->f != NULL ? work->v == NULL : qp->H == NULL && work->v != NULL))){
+        work->state |= mask & DAQP_STATE_PENDING; // Also refuse the next solve
+        return DAQP_EXIT_UNSUPPORTED;
+    }
     // A mixed-integer problem is presolved into a copy that the LDP (and the elimination
     // of its equalities) is formed from (all of it, since the tightenings depend on all
     // of the data). The equality constraints are the same in the copy
@@ -352,6 +359,7 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
             work->ms = qp->ms;
             work->qp = qp; // As below (the equality constraints are the same in pq)
             DAQP_SET_PRESOLVED(work,pq != qp);
+            if(flag >= 0) work->state &= ~DAQP_STATE_PENDING; // Included in the reduced problem
             return DAQP_PRESOLVED_FLAG(flag,pq != qp);
         }
     }
@@ -373,7 +381,7 @@ static int update_ldp_qp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
 // see daqp_update_ldp_core), which reports its exit flag if it fails again
 int daqp_update_ldp(int mask, DAQPWorkspace *work, DAQPProblem* qp){
     const int flag = update_ldp_qp(mask,work,qp);
-    if(flag < 0) work->state |= DAQP_STATE_UPDATE_FAILED;
+    if(flag < 0) work->state = (work->state & ~DAQP_STATE_SOLVED) | DAQP_STATE_UPDATE_FAILED;
     else work->state &= ~DAQP_STATE_UPDATE_FAILED;
     return flag;
 }
@@ -684,8 +692,10 @@ int daqp_update_M(DAQPWorkspace *work, const c_float *A){
 }
 
 void daqp_update_v(const c_float *f, DAQPWorkspace *work){
-    if(work->v == NULL || f == NULL) return;
-    daqp_form_v(work,f,work->v);
+    int i;
+    if(work->v == NULL) return;
+    if(f == NULL) for(i = 0; i < work->n; i++) work->v[i] = 0;
+    else daqp_form_v(work,f,work->v);
 }
 
 // v <-- R'\f (Rinv inverted)
@@ -753,7 +763,10 @@ int daqp_update_d(DAQPWorkspace *work, const c_float *bupper, const c_float *blo
         }
     }
 
+    // No linear term (checks v rather than qp->f, since v is what the solution is recovered with)
     if(work->v == NULL) return do_activate;
+    for(i = 0; i < n && work->v[i] == 0; i++);
+    if(i == n) return do_activate;
     // Simple bounds
     if(work->Rinv !=NULL){
         for(i = 0,disp=0;i<work->ms;i++){

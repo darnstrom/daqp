@@ -3,12 +3,26 @@ name: Multistage CI
 on:
   push:
     branches: ["master"]
-    paths-ignore:
-      - "docs/**"
+    paths:
+      - "src/**"
+      - "include/**"
+      - "codegen/**"
+      - "CMakeLists.txt"
+      - "test/**"
+      - ".github/workflows/ci_multistage.yml"
   pull_request:
     branches: ["master"]
-    paths-ignore:
-      - "docs/**"
+    paths:
+      - "src/**"
+      - "include/**"
+      - "codegen/**"
+      - "CMakeLists.txt"
+      - "test/**"
+      - ".github/workflows/ci_multistage.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

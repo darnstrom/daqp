@@ -271,6 +271,7 @@ typedef struct{
     c_float prox_eps;
     void (*prox_center)(void* data); // LDP of the next inner problem around the center
     c_float (*prox_primal)(void* data); // Solution becomes the center; returns its change
+    void (*add_more)(void* data, const c_float min_val); // Add more violated constraints after the most violated one (or NULL)
 }DAQPMOperator;
 
 /*
@@ -359,7 +360,7 @@ typedef struct{
      * linear (L1) weight and rho the *reciprocal* quadratic (L2) one (see the
      * documentation on soft constraints). A zero entry selects settings->w_soft
      * and settings->rho_soft, which is what every soft constraint uses when
-     * DAQP_NO_SOFT_WEIGHTS is set.
+     * DAQP_NO_SOFT_WEIGHTS is set. rho >= DAQP_INF gives a purely linear penalty.
      *
      * The arrays are NULL until daqp_allocate_soft_weights is called, so a
      * solve with uniform weights neither spends the memory nor reads them, and

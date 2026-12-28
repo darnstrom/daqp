@@ -44,6 +44,27 @@ class Testing(unittest.TestCase):
         self.assertEqual(flag_avi, 1)
         np.testing.assert_allclose(x_avi, x_qp, atol=1.0e-8)
 
+    def test_model_setup_lp(self):
+        """A model accepts H=None for an LP, also after an update of f."""
+        A = np.array([[1.0, 1.0]], dtype=c_double)
+        bupper = np.ones(3, dtype=c_double)
+        blower = np.array([0.0, 0.0, -1.0], dtype=c_double)
+
+        model = daqp.Model()
+        setup_flag, _ = model.setup(
+            None, np.array([-1.0, -2.0]), A, bupper, blower)
+        self.assertGreaterEqual(setup_flag, 0)
+        x, fval, exitflag, _ = model.solve()
+        self.assertEqual(exitflag, 1)
+        np.testing.assert_allclose(x, [0.0, 1.0], atol=1.0e-6)
+        self.assertAlmostEqual(fval, -2.0, places=6)
+
+        self.assertGreaterEqual(model.update(f=np.array([-2.0, -1.0])), 0)
+        x, fval, exitflag, _ = model.solve()
+        self.assertEqual(exitflag, 1)
+        np.testing.assert_allclose(x, [1.0, 0.0], atol=1.0e-6)
+        self.assertAlmostEqual(fval, -2.0, places=6)
+
     def test_avi_model_dispatches_on_symmetry(self):
         """Persistent AVI models select the QP or DR path during setup."""
         H_symmetric = np.array([[2.0, 0.5], [0.5, 1.0]], dtype=c_double)

@@ -190,14 +190,14 @@ void write_daqp_workspace_src(FILE* f, DAQPWorkspace* work, const char* prefix){
          * before serializing them. */
         c_float *weight = malloc(m*sizeof(c_float));
         for(i = 0; i < m; i++){
-            weight[i] = work->rho_ls[i] == 0 ? 0 :
+            weight[i] = work->rho_ls[i] == 0 ? 0 : work->rho_ls[i] >= DAQP_INF ? DAQP_INF :
                 work->rho_ls[i]*(work->scaling == NULL ? 1 :
                     work->scaling[i]*work->scaling[i]);
         }
         snprintf(varname, sizeof(varname), "%srho_ls", prefix);
         write_float_array(f,weight,m,varname);
         for(i = 0; i < m; i++){
-            weight[i] = work->rho_us[i] == 0 ? 0 :
+            weight[i] = work->rho_us[i] == 0 ? 0 : work->rho_us[i] >= DAQP_INF ? DAQP_INF :
                 work->rho_us[i]*(work->scaling == NULL ? 1 :
                     work->scaling[i]*work->scaling[i]);
         }
@@ -310,7 +310,7 @@ void write_daqp_settings_src(FILE*  f, DAQPSettings* settings, const char* prefi
     fprintf(f, "(c_float)%.20f, ", settings->eps_prox);
     fprintf(f, "(c_float)%.20f, ", settings->eta_prox);
 
-    fprintf(f, "(c_float)%.20f,", settings->rho_soft);
+    fprintf(f, "(c_float)%.20f,", settings->rho_soft < DAQP_INF ? settings->rho_soft : DAQP_INF);
 
     fprintf(f, "(c_float)%.20f,", settings->rel_subopt);
     fprintf(f, "(c_float)%.20f,", settings->abs_subopt);
