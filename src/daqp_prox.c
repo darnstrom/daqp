@@ -4,7 +4,6 @@
 #include "utils.h"
 #include <math.h>
 #include <float.h>
-#include <stdlib.h>
 
 // Delay the extra projection work until ordinary proximal steps are slow.
 #define DAQP_PROX_FACE_START 16
@@ -391,7 +390,8 @@ static int prox_project_step(DAQPWorkspace* work, c_float eps){
 /* Minimize the QP, without the regularization, on the active face with conjugate gradients
  * preconditioned by the inner QP (prox_project). The first residual is -g = E*(x-xold), as in
  * prox_project_step. The step is stored as x-xold for prox_step; if a direction without
- * curvature is found, it is stored instead. Returns 0 if x-xold is left as is. */
+ * curvature is found, it is stored instead. Returns 0 if x-xold is left as is.
+ * Requires n_active < n: the unused rows of L (at least 2n+1 elements) are used as scratch. */
 static int prox_face_step(DAQPWorkspace* work, c_float eps){
     int i, j, k;
     const int n = work->n;
@@ -403,9 +403,10 @@ static int prox_face_step(DAQPWorkspace* work, c_float eps){
     rz = prox_curvature_step(work);
     work->reuse_ind = 0;
     if(rz < 0 || rz >= DAQP_INF) return 0; // x-xold is only rounding errors, or already a flat direction
-    if((z = calloc(2*(size_t)n,sizeof(c_float))) == NULL) return 0;
+    z = work->L+DAQP_ARSUM(work->n_active);
     p = z+n;
     for(i = 0; i < n; i++){
+        p[i] = 0;
         r[i] = (work->prox_mask == NULL || work->prox_mask[i]) ? eps*(work->x[i]-y[i]) : 0;
         y[i] = work->x[i];
         hmax = fmax(hmax,H[(size_t)i*n+i]);
@@ -434,7 +435,6 @@ static int prox_face_step(DAQPWorkspace* work, c_float eps){
         }
         rz_old = rz;
     }
-    free(z);
     return 1;
 }
 
