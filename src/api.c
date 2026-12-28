@@ -269,11 +269,9 @@ int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem *qp, const int init_mask){
         alloc_R = 1;
         update_mask |= DAQP_UPDATE_Rinv;
     }
-    // Only allocate v if f is not NULL (QP linear term or LP objective).
-    if(qp->f!=NULL){
-        alloc_v = 1;
-        update_mask |= DAQP_UPDATE_v;
-    }
+    // With a Hessian, a linear term can also come from an update or proximal terms
+    if(qp->H!=NULL || qp->f!=NULL) alloc_v = 1;
+    if(qp->f!=NULL) update_mask |= DAQP_UPDATE_v;
 
     // For LPs (no Hessian), mark all directions as needing proximal regularisation.
     // This lets daqp_solve dispatch to daqp_prox based on n_prox rather than eps_prox.
@@ -292,14 +290,6 @@ int setup_daqp_ldp(DAQPWorkspace *work, DAQPProblem *qp, const int init_mask){
         free_daqp_ldp(work);
         return error_flag;
     }
-
-    /*
-     * A singular quadratic needs v for the proximal linear term even when
-     * the original problem has no f. Allocate it only after factorization
-     * has identified that need, keeping the positive-definite path unchanged.
-     */
-    if(work->n_prox > 0 && work->v == NULL && qp->H != NULL)
-        work->v = calloc(work->n, sizeof(c_float));
 
     return 1;
 }

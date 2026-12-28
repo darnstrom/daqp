@@ -135,7 +135,7 @@ classdef daqp< handle
 
             % TODO Check validity
             % TODO match double/single with c_float...
-            this.n = length(f);
+            this.n = size(A,2); % (f can be empty)
             this.m = length(bupper);
             this.ms = this.m-size(A,1);
             if(this.isdouble)
