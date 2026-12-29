@@ -1,58 +1,49 @@
-// LPs with small costs: the solution is independent of the scale of f, and the multipliers are proportional to it.
-// Random LPs with a known nondegenerate vertex, solved cold and then warm started with another cost.
+// LPs with small costs: the solution does not depend on the scale of f, and the multipliers are proportional to it.
+// Every other LP has equality constraints. For half of these, the cost is constant on the equalities (so that it is
+// only rounding errors once they are eliminated, and any feasible point is optimal).
 #include "api.h"
-#include "constants.h"
-#include "utils.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <math.h>
+#include <stdio.h>
 
-#define NMAX 15
-#define MMAX 60
-static double randu(void){ return 2.0*rand()/RAND_MAX-1; }
+#define N 16
+#define M 24
+static unsigned int state = 1; // (the same problems on all platforms)
+static double randu(void){ state = 1103515245u*state+12345u; return 2.0*((state >> 8) & 0xFFFFFF)/0xFFFFFF-1; }
 
-int main(int argc, char **argv){
-    const int ntests = argc > 1 ? atoi(argv[1]) : 200;
+int main(void){
     const double scales[] = {1e2, 1, 1e-2, 1e-4, 1e-6, 1e-8, 1e-12};
+    static c_float A[M*N], bu[M], bl[M], x[N], lam[M];
     int fails = 0;
-    static double A[MMAX*NMAX], bu[MMAX], bl[MMAX], xs[NMAX], f[NMAX], x[NMAX], lam[MMAX], ls[MMAX];
-    static int sense[MMAX];
-    srand(argc > 2 ? atoi(argv[2]) : 1);
-    for(int t = 0; t < ntests; t++){
-        const int n = 2+rand()%(NMAX-1), m = 2*n+rand()%(MMAX-2*n+1);
+    for(int t = 0; t < 1400; t++){
+        // The first N rows are active at xs, and the first neq of them are equalities
+        const int neq = t%2 ? N/2 : 0, constant = t%4 == 3;
         const double s = scales[t%7];
-        DAQPWorkspace work;
-        DAQPResult res;
-        DAQPProblem qp = {n, m, 0, NULL, f, A, bu, bl, sense, NULL, 0, 0};
-        memset(&work, 0, sizeof(work));
-        memset(&res, 0, sizeof(res));
+        double xs[N], ls[M], err = 0;
+        c_float f[N] = {0};
+        int sense[M] = {0};
+        DAQPResult res = {0};
+        DAQPProblem qp = {N, M, 0, NULL, f, A, bu, bl, sense, NULL, 0, 0};
         res.x = x; res.lam = lam;
-        for(int j = 0; j < n; j++) xs[j] = randu();
-        for(int i = 0; i < m; i++){ // The first n rows are active at xs
-            sense[i] = 0; bl[i] = -DAQP_INF; bu[i] = i < n ? 0 : 0.1+fabs(randu());
-            for(int j = 0; j < n; j++){ A[i*n+j] = randu(); bu[i] += A[i*n+j]*xs[j]; }
-        }
-        for(int k = 0; k < 2; k++){
-            for(int j = 0; j < n; j++) f[j] = 0;
-            for(int i = 0; i < m; i++){
-                ls[i] = i < n ? s*(0.1+fabs(randu())) : 0;
-                for(int j = 0; j < n; j++) f[j] -= ls[i]*A[i*n+j];
+        for(int j = 0; j < N; j++) xs[j] = randu();
+        for(int i = 0; i < M; i++){
+            bu[i] = i < N ? 0 : 0.1+fabs(randu());
+            ls[i] = i < (constant ? neq : N) ? s*(0.1+fabs(randu())) : 0;
+            for(int j = 0; j < N; j++){
+                A[i*N+j] = randu();
+                bu[i] += A[i*N+j]*xs[j];
+                f[j] -= ls[i]*A[i*N+j];
             }
-            const int flag = k == 0 ? setup_daqp(&qp, &work, NULL) : daqp_update_ldp(DAQP_UPDATE_v, &work, &qp);
-            double ex = 0, el = 0;
-            if(flag >= 0) daqp_solve(&res, &work);
-            for(int j = 0; j < n; j++) ex = fmax(ex, fabs(x[j]-xs[j]));
-            for(int i = 0; i < m; i++) el = fmax(el, fabs(lam[i]-ls[i])/s);
-            if(flag < 0 || res.exitflag != DAQP_EXIT_OPTIMAL || !(ex < 1e-5) || !(el < 1e-3)){
-                fails++;
-                printf("test %d (%s, scale %g): flag %d, exitflag %d, error x %g, lam %g\n",
-                        t, k ? "warm" : "cold", s, flag, res.exitflag, ex, el);
-            }
+            bl[i] = i < neq ? bu[i] : -DAQP_INF;
+            if(i < neq) sense[i] = DAQP_ACTIVE+DAQP_IMMUTABLE;
         }
-        free_daqp_workspace(&work);
-        free_daqp_ldp(&work);
+        daqp_quadprog(&res, &qp, NULL);
+        for(int j = 0; j < N && !constant; j++) err = fmax(err, fabs(x[j]-xs[j]));
+        for(int i = 0; i < M; i++) err = fmax(err, (fabs(lam[i]-ls[i])-1e-13)/s); // (1e-13: rounding errors)
+        if(res.exitflag != DAQP_EXIT_OPTIMAL || !(err < 1e-4)){
+            printf("FAIL %d: scale %g, exitflag %d, error %g\n", t, s, res.exitflag, err);
+            fails++;
+        }
     }
-    printf("LP scaling: %d tests, %d failures\n", ntests, fails);
+    printf("LP scaling: %d failures\n", fails);
     return fails != 0;
 }

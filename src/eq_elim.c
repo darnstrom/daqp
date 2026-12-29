@@ -1136,7 +1136,14 @@ static int eq_reduce_rhs(DAQPWorkspace* work, DAQPProblem* qp, const int warm){
             for(i = 0; i < n; i++) eq->xp[i] -= eq_dot(eq->W+(size_t)i*nz,fz,nz);
             eq->fp -= 0.5*eq_dot(fz,fz,nz);
         }
-        else for(j = 0; j < nz; j++) eq->fr[j] = fz[j];
+        else{
+            // If f is constant over the equalities, the cost of a reduced LP is only rounding errors
+            c_float gmax = 0, fzmax = 0;
+            for(i = 0; i < n; i++) gmax = fmax(gmax,fabs(g[i]));
+            for(j = 0; j < nz; j++) fzmax = fmax(fzmax,fabs(fz[j]));
+            const int is_zero = qp->H == NULL && fzmax <= work->settings->zero_tol*gmax;
+            for(j = 0; j < nz; j++) eq->fr[j] = is_zero ? 0 : fz[j];
+        }
 
         // Shift the bounds of the kept constraints by their value at xp
         for(c = 0; c < mr; c++){

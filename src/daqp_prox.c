@@ -49,7 +49,7 @@ int daqp_prox(DAQPWorkspace *work){
     c_float *swp_ptr;
     c_float max_diff, tol_stat;
     c_float eta = work->settings->eta_prox;
-    c_float eps;
+    c_float eps, eps_cap = 1e3, f_max = 0; // (eps_cap is only used for LPs)
     // Implicit M with its own proximal terms (see DAQPMOperator)
     const DAQPMOperator *op = (work->Mop != NULL && work->Mop->prox_center != NULL) ?
         work->Mop : NULL;
@@ -93,20 +93,19 @@ int daqp_prox(DAQPWorkspace *work){
         if(work->settings->eps_prox < 0) eps_min = DAQP_PROX_EPS_MIN*hmax; // Automatic eps
     }
 
-    // The solution of an LP does not depend on the scale of f. For small costs, make
-    // eta relative to f, and scale eps (which multiplies f) unless there are soft
-    // constraints (their slacks are proportional to eps)
-    c_float f_scale = 1, eps_cap = 1e3;
-    if(is_lp && work->qp->f != NULL){
-        c_float fmax = 0;
+    if(!all_pd && op == NULL && work->qp->f != NULL)
         for(i = 0; i < nx; i++)
-            if(fabs(work->qp->f[i]) > fmax) fmax = fabs(work->qp->f[i]);
-        if(fmax > 1e-30 && fmax < 1) f_scale = fmax; // (avoid overflow in eps)
+            if(fabs(work->qp->f[i]) > f_max) f_max = fabs(work->qp->f[i]);
+    // The solution of an LP does not depend on the scale of f, so normalize small costs through
+    // eps (which multiplies f), but not with soft constraints (their slacks are proportional to eps)
+    const int small_costs = is_lp && f_max > 1e-30 && f_max < 1;
+    if(small_costs){
         for(i = 0; i < work->m && !DAQP_IS_SOFT(i); i++);
         if(i == work->m){
-            eps /= f_scale;
-            eps_cap /= f_scale;
+            eps /= f_max;
+            eps_cap /= f_max;
         }
+        else if(f_max < 1e-7) f_max = 1e-7; // Keep eta*eps above the rounding errors in x
     }
 
     // A negative eta selects an automatic tolerance. Preserve the established
@@ -119,14 +118,10 @@ int daqp_prox(DAQPWorkspace *work){
            0.1 * work->settings->dual_tol < eta)
             eta = 0.1 * work->settings->dual_tol;
         // eta bounds the stationarity residual, so make it relative to a
-        // large linear cost (which is at most twice the scale of the KKT terms)
-        if(op == NULL && work->qp->f != NULL){
-            c_float fmax = DAQP_AUTO_ETA_FSCALE;
-            for(i = 0; i < nx; i++)
-                if(fabs(work->qp->f[i]) > fmax) fmax = fabs(work->qp->f[i]);
-            eta *= fmax/DAQP_AUTO_ETA_FSCALE;
-            eta *= f_scale;
-        }
+        // large linear cost (which is at most twice the scale of the KKT terms),
+        // and to the small costs of an LP
+        if(f_max > DAQP_AUTO_ETA_FSCALE) eta *= f_max/DAQP_AUTO_ETA_FSCALE;
+        else if(small_costs) eta *= f_max;
     }
 
     while(total_iter < work->settings->iter_limit){
