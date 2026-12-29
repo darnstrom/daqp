@@ -93,6 +93,22 @@ int daqp_prox(DAQPWorkspace *work){
         if(work->settings->eps_prox < 0) eps_min = DAQP_PROX_EPS_MIN*hmax; // Automatic eps
     }
 
+    // The solution of an LP does not depend on the scale of f. For small costs, make
+    // eta relative to f, and scale eps (which multiplies f) unless there are soft
+    // constraints (their slacks are proportional to eps)
+    c_float f_scale = 1, eps_cap = 1e3;
+    if(is_lp && work->qp->f != NULL){
+        c_float fmax = 0;
+        for(i = 0; i < nx; i++)
+            if(fabs(work->qp->f[i]) > fmax) fmax = fabs(work->qp->f[i]);
+        if(fmax > 1e-30 && fmax < 1) f_scale = fmax; // (avoid overflow in eps)
+        for(i = 0; i < work->m && !DAQP_IS_SOFT(i); i++);
+        if(i == work->m){
+            eps /= f_scale;
+            eps_cap /= f_scale;
+        }
+    }
+
     // A negative eta selects an automatic tolerance. Preserve the established
     // default, but tighten it when the user requests a non-default dual
     // tolerance. Skip this entirely for positive-definite QPs, where no
@@ -109,6 +125,7 @@ int daqp_prox(DAQPWorkspace *work){
             for(i = 0; i < nx; i++)
                 if(fabs(work->qp->f[i]) > fmax) fmax = fabs(work->qp->f[i]);
             eta *= fmax/DAQP_AUTO_ETA_FSCALE;
+            eta *= f_scale;
         }
     }
 
@@ -134,7 +151,7 @@ int daqp_prox(DAQPWorkspace *work){
             // solve; work->iterations has no current-loop value yet.
             if(total_iter > 0)
                 eps *= (work->iterations == 1) ? 10.0 : 0.9;
-            if(eps > 1e3) eps = 1e3;
+            if(eps > eps_cap) eps = eps_cap;
             for(i = 0; i < nx; i++)
                 work->v[i] = work->qp->f[i]*eps - work->x[i];
         }
