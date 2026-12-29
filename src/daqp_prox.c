@@ -49,7 +49,7 @@ int daqp_prox(DAQPWorkspace *work){
     c_float *swp_ptr;
     c_float max_diff, tol_stat;
     c_float eta = work->settings->eta_prox;
-    c_float eps, eps_cap = 1e3, f_max = 0; // (eps_cap is only used for LPs)
+    c_float eps;
     // Implicit M with its own proximal terms (see DAQPMOperator)
     const DAQPMOperator *op = (work->Mop != NULL && work->Mop->prox_center != NULL) ?
         work->Mop : NULL;
@@ -93,25 +93,6 @@ int daqp_prox(DAQPWorkspace *work){
         if(work->settings->eps_prox < 0) eps_min = DAQP_PROX_EPS_MIN*hmax; // Automatic eps
     }
 
-    if(!all_pd && op == NULL && work->qp->f != NULL)
-        for(i = 0; i < nx; i++)
-            if(fabs(work->qp->f[i]) > f_max) f_max = fabs(work->qp->f[i]);
-    // Use the original costs if equalities are eliminated, since the reduced ones might only be rounding errors
-    if(is_lp && f_max < 1 && work->eq != NULL && work->eq->installed && work->eq->other.qp->f != NULL)
-        for(i = 0; i < work->eq->n; i++)
-            f_max = fmin(1,fmax(f_max,fabs(work->eq->other.qp->f[i])));
-    // The solution of an LP does not depend on the scale of f, so normalize small costs through
-    // eps (which multiplies f), but not with soft constraints (their slacks are proportional to eps)
-    const int small_costs = is_lp && f_max > 1e-30 && f_max < 1;
-    if(small_costs){
-        for(i = 0; i < work->m && !DAQP_IS_SOFT(i); i++);
-        if(i == work->m){
-            eps /= f_max;
-            eps_cap /= f_max;
-        }
-        else if(f_max < 1e-7) f_max = 1e-7; // Keep eta*eps above the rounding errors in x
-    }
-
     // A negative eta selects an automatic tolerance. Preserve the established
     // default, but tighten it when the user requests a non-default dual
     // tolerance. Skip this entirely for positive-definite QPs, where no
@@ -122,10 +103,19 @@ int daqp_prox(DAQPWorkspace *work){
            0.1 * work->settings->dual_tol < eta)
             eta = 0.1 * work->settings->dual_tol;
         // eta bounds the stationarity residual, so make it relative to a
-        // large linear cost (which is at most twice the scale of the KKT terms),
-        // and to the small costs of an LP
-        if(f_max > DAQP_AUTO_ETA_FSCALE) eta *= f_max/DAQP_AUTO_ETA_FSCALE;
-        else if(small_costs) eta *= f_max;
+        // large linear cost (which is at most twice the scale of the KKT terms)
+        if(op == NULL && work->qp->f != NULL){
+            c_float fmax = DAQP_AUTO_ETA_FSCALE;
+            for(i = 0; i < nx; i++)
+                if(fabs(work->qp->f[i]) > fmax) fmax = fabs(work->qp->f[i]);
+            eta *= fmax/DAQP_AUTO_ETA_FSCALE;
+            // The solution of an LP does not depend on the scale of f, so also make eta relative to small
+            // costs (the original ones, since the costs after eliminating equalities might be rounding errors)
+            const DAQPProblem* qp = work->eq != NULL && work->eq->installed ? work->eq->other.qp : work->qp;
+            for(i = 0, fmax = 1e-7; is_lp && qp->f != NULL && i < qp->n; i++)
+                if(fabs(qp->f[i]) > fmax) fmax = fabs(qp->f[i]);
+            if(is_lp && fmax < 1) eta *= fmax;
+        }
     }
 
     while(total_iter < work->settings->iter_limit){
@@ -150,7 +140,7 @@ int daqp_prox(DAQPWorkspace *work){
             // solve; work->iterations has no current-loop value yet.
             if(total_iter > 0)
                 eps *= (work->iterations == 1) ? 10.0 : 0.9;
-            if(eps > eps_cap) eps = eps_cap;
+            if(eps > 1e3) eps = 1e3;
             for(i = 0; i < nx; i++)
                 work->v[i] = work->qp->f[i]*eps - work->x[i];
         }
