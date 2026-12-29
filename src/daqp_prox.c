@@ -112,9 +112,9 @@ int daqp_prox(DAQPWorkspace *work){
             // The solution of an LP does not depend on the scale of f, so also make eta relative to small
             // costs (the original ones, since the costs after eliminating equalities might be rounding errors)
             const DAQPProblem* qp = work->eq != NULL && work->eq->installed ? work->eq->other.qp : work->qp;
-            for(i = 0, fmax = 1e-7; is_lp && qp->f != NULL && i < qp->n; i++)
+            for(i = 0, fmax = 0; is_lp && qp->f != NULL && i < qp->n; i++)
                 if(fabs(qp->f[i]) > fmax) fmax = fabs(qp->f[i]);
-            if(is_lp && fmax < 1) eta *= fmax;
+            if(is_lp && fmax > 0 && fmax < 1) eta *= fmax > 1e-7 ? fmax : 1e-7;
         }
     }
 

@@ -43,6 +43,16 @@ int main(void){
             printf("FAIL %d: scale %g, exitflag %d, error %g\n", t, s, res.exitflag, err);
             fails++;
         }
+        if(constant) continue;
+        // Feasibility problem (f = 0) with a large solution
+        for(int j = 0; j < N; j++) f[j] = 0;
+        for(int i = 0; i < M; i++){
+            bu[i] *= 1e7;
+            bl[i] = i < N/4 ? bu[i] : -DAQP_INF;
+            sense[i] = i < N/4 ? DAQP_ACTIVE+DAQP_IMMUTABLE : 0;
+        }
+        daqp_quadprog(&res, &qp, NULL);
+        if(res.exitflag != DAQP_EXIT_OPTIMAL){ printf("FAIL %d: f = 0, exitflag %d\n", t, res.exitflag); fails++; }
     }
     printf("LP scaling: %d failures\n", fails);
     return fails != 0;
