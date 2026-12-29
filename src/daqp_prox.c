@@ -96,6 +96,10 @@ int daqp_prox(DAQPWorkspace *work){
     if(!all_pd && op == NULL && work->qp->f != NULL)
         for(i = 0; i < nx; i++)
             if(fabs(work->qp->f[i]) > f_max) f_max = fabs(work->qp->f[i]);
+    // Use the original costs if equalities are eliminated, since the reduced ones might only be rounding errors
+    if(is_lp && f_max < 1 && work->eq != NULL && work->eq->installed && work->eq->other.qp->f != NULL)
+        for(i = 0; i < work->eq->n; i++)
+            f_max = fmin(1,fmax(f_max,fabs(work->eq->other.qp->f[i])));
     // The solution of an LP does not depend on the scale of f, so normalize small costs through
     // eps (which multiplies f), but not with soft constraints (their slacks are proportional to eps)
     const int small_costs = is_lp && f_max > 1e-30 && f_max < 1;
