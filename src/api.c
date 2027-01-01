@@ -315,7 +315,7 @@ static void* bnb_take(char** mem, const size_t bytes){
 size_t daqp_bnb_memsize(int n, int nb, int ns, int m){
     if(nb == 0) return 0;
     return sizeof(DAQPBnB) + (nb+1)*sizeof(DAQPNode) + (3*(size_t)n+m)*sizeof(c_float)
-        + ((size_t)(n+ns+1)*(nb+2) + 2*nb+1 + m)*sizeof(int);
+        + ((size_t)(n+ns+1)*(nb+2) + 2*(size_t)nb+1 + m)*sizeof(int);
 }
 int setup_daqp_bnb_mem(DAQPWorkspace* work, const int* sense, int nb, int ns, int m, void* mem){
     char* p = mem;
@@ -330,7 +330,7 @@ int setup_daqp_bnb_mem(DAQPWorkspace* work, const int* sense, int nb, int ns, in
         work->bnb->reg= bnb_take(&p, work->n*sizeof(c_float));
         work->bnb->xtmp= bnb_take(&p, work->n*sizeof(c_float));
         work->bnb->lam= bnb_take(&p, m*sizeof(c_float));
-        work->bnb->tree_WS= bnb_take(&p, (work->n+ns+1)*(nb+1)*sizeof(int));
+        work->bnb->tree_WS= bnb_take(&p, (size_t)(work->n+ns+1)*(nb+1)*sizeof(int));
         work->bnb->root_WS= bnb_take(&p, (work->n+ns+1)*sizeof(int));
         work->bnb->bin_ids = bnb_take(&p, nb*sizeof(int));
         work->bnb->fixed_ids= bnb_take(&p, (nb+1)*sizeof(int));
@@ -444,7 +444,7 @@ int allocate_daqp_workspace(DAQPWorkspace *work, int n, int ns){
     work->D= malloc((nt+1)*sizeof(c_float));
     work->xldl= malloc((nt+1)*sizeof(c_float));
     work->zldl= malloc((nt+1)*sizeof(c_float));
-    work->L= malloc(((nt+1)*(nt+2)/2)*sizeof(c_float));
+    work->L= malloc(((size_t)(nt+1)*(nt+2)/2)*sizeof(c_float));
 
     work->u= calloc(n,sizeof(c_float)); // calloc -> uninitialized itearte is 0
     work->xold= malloc(n*sizeof(c_float));
@@ -493,14 +493,14 @@ int allocate_daqp_ldp(DAQPWorkspace *work, int n, int m, int ms, int alloc_R, in
     int i;
     // Always allocate scaling, M ,dupper, dlower,sense
     work->scaling= malloc(m*sizeof(c_float));
-    work->M = malloc(n*(m-ms)*sizeof(c_float));
+    work->M = malloc((size_t)n*(m-ms)*sizeof(c_float));
     work->Mu = m > ms ? malloc((m-ms)*sizeof(c_float)) : NULL;
     work->dupper = malloc(m*sizeof(c_float));
     work->dlower = malloc(m*sizeof(c_float));
     work->sense = malloc(m*sizeof(int));
 
     // Allocate memory for Rinv
-    work->Rinv = (alloc_R == 1) ? malloc(((n+1)*n/2)*sizeof(c_float)) : NULL;
+    work->Rinv = (alloc_R == 1) ? malloc(((size_t)(n+1)*n/2)*sizeof(c_float)) : NULL;
     // Allocate memory for v
     work->v = (alloc_v == 1) ? malloc(n*sizeof(c_float)) :  NULL;
 
@@ -583,20 +583,20 @@ int allocate_daqp_avi(DAQPAVI* avi, const int n){
 
 
     // Allocate matrices
-    avi->Hsym = malloc(n*n*sizeof(c_float));
-    avi->Hs_rho = malloc(n*n*sizeof(c_float));
-    avi->H_rho = malloc(n*n*sizeof(c_float));
+    avi->Hsym = malloc((size_t)n*n*sizeof(c_float));
+    avi->Hs_rho = malloc((size_t)n*n*sizeof(c_float));
+    avi->H_rho = malloc((size_t)n*n*sizeof(c_float));
     avi->P_H2= malloc(n*sizeof(int));
 
-    avi->LU_H = malloc(n*n*sizeof(c_float));
+    avi->LU_H = malloc((size_t)n*n*sizeof(c_float));
     avi->P_H = malloc(n*sizeof(int));
 
-    avi->kkt_buffer = malloc((n*n+2*n)*sizeof(c_float));
+    avi->kkt_buffer = malloc(((size_t)n*n+2*(size_t)n)*sizeof(c_float));
     avi->P_S = malloc(n*sizeof(int));
     avi->kkt_WS = malloc(n*sizeof(int));
     avi->kkt_nAS = -1;
-    avi->kkt_raw = malloc(n*n*sizeof(c_float));
-    avi->kkt_raw_old = malloc(n*n*sizeof(c_float));
+    avi->kkt_raw = malloc((size_t)n*n*sizeof(c_float));
+    avi->kkt_raw_old = malloc((size_t)n*n*sizeof(c_float));
     avi->kkt_pos = malloc(n*sizeof(int));
     avi->Hinv_f = malloc(n*sizeof(c_float));
     avi->Hinv_f_valid = 0;
@@ -605,7 +605,7 @@ int allocate_daqp_avi(DAQPAVI* avi, const int n){
     avi->HinvAT = NULL;
     avi->HinvAT_valid = NULL;
     avi->HinvAT_m = avi->HinvAT_n = 0;
-    avi->Sinv = malloc(n*n*sizeof(c_float));
+    avi->Sinv = malloc((size_t)n*n*sizeof(c_float));
 
     // Allocate iterate (maybe reuse from normal workspace...)
     avi->Hx = malloc(n*sizeof(c_float));
